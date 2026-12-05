@@ -904,6 +904,18 @@ end $$;
 -- ---------------------------------------------------------------------
 revoke all on all functions in schema app from public;
 
+-- search_path fixo também nas funções internas (recomendação do Supabase)
+do $$
+declare f text;
+begin
+  for f in
+    select p.oid::regprocedure::text from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+    where n.nspname = 'app' and p.prokind = 'f'
+  loop
+    execute format('alter function %s set search_path = app, public, extensions, pg_temp', f);
+  end loop;
+end $$;
+
 do $$
 declare f text;
 begin
