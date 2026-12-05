@@ -1,5 +1,5 @@
 -- =====================================================================
---  MENSUAR — Sistema de vendas, clientes, ajustes e metas
+--  MENS WEAR — Sistema de vendas, clientes, ajustes e metas
 --  Banco: Postgres (Supabase)
 --
 --  Segurança:

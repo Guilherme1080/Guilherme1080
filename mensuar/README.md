@@ -1,6 +1,6 @@
-# Mensuar · Sistema da Loja
+# Mens Wear · Sistema da Loja
 
-Sistema de vendas, clientes, metas e ajustes (alfaiataria) da loja Mensuar.
+Sistema de vendas, clientes, metas e ajustes (alfaiataria) da loja Mens Wear.
 Feito para celular primeiro (funciona também no computador e pode ser instalado na tela inicial).
 
 ## Perfis
@@ -17,7 +17,7 @@ Feito para celular primeiro (funciona também no computador e pode ser instalado
 2. Crie os usuários (senha provisória — cada um troca no primeiro acesso):
    ```sql
    insert into app.usuarios (nome, usuario, senha_hash, papel, vende) values
-     ('Loja Mensuar', 'admin', extensions.crypt('SENHA-AQUI', extensions.gen_salt('bf', 10)), 'admin', false);
+     ('Loja Mens Wear', 'admin', extensions.crypt('SENHA-AQUI', extensions.gen_salt('bf', 10)), 'admin', false);
    ```
 3. Na Vercel, use a pasta `mensuar` como Root Directory. O endereço do Supabase e a chave pública
    (publishable) ficam em `.env.production`; nunca coloque a chave secreta (service_role) aqui.

@@ -59,7 +59,7 @@ export function Layout({ rota, children }: { rota: string; children: ReactNode }
       <aside className="lateral">
         <div className="marca" onClick={() => ir('inicio')}>
           <img src="/logo-t.png" alt="" />
-          <span>MENSUAR</span>
+          <span>MENS WEAR</span>
         </div>
         <nav>
           {lateral.map((i) => (
@@ -82,7 +82,7 @@ export function Layout({ rota, children }: { rota: string; children: ReactNode }
       <header className="topo">
         <div className="marca" onClick={() => ir('inicio')}>
           <img src="/logo-t.png" alt="" />
-          <span>MENSUAR</span>
+          <span>MENS WEAR</span>
         </div>
         <button className="topo-usuario" onClick={() => ir('conta')} aria-label="Minha conta">
           <span className="avatar">{usuario?.nome?.[0]}</span>

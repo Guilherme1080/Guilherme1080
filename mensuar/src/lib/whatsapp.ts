@@ -14,7 +14,7 @@ export function msgAjustePronto(a: Ajuste) {
   const data = a.venda_data ? ` (compra do dia ${dataBR(a.venda_data)})` : ''
   const servicos = a.servicos?.length ? ` com os ajustes (${a.servicos.join(', ').toLowerCase()})` : ''
   return (
-    `Olá, ${nome}! Tudo bem? Aqui é da Mensuar.\n\n` +
+    `Olá, ${nome}! Tudo bem? Aqui é da Mens Wear.\n\n` +
     `Passando para avisar que o seu ${peca}${data} já está pronto${servicos}. ✂️\n\n` +
     `Você já pode vir retirar e provar aqui na loja. Qualquer dúvida, é só chamar por aqui!`
   )
@@ -22,11 +22,11 @@ export function msgAjustePronto(a: Ajuste) {
 
 export function msgObrigado(nomeCliente: string, vendedor: string) {
   return (
-    `Olá, ${primeiroNome(nomeCliente)}! Aqui é ${primeiroNome(vendedor)}, da Mensuar.\n\n` +
-    `Muito obrigado pela sua compra! Salve este número para receber em primeira mão as novidades e condições especiais para clientes Mensuar.`
+    `Olá, ${primeiroNome(nomeCliente)}! Aqui é ${primeiroNome(vendedor)}, da Mens Wear.\n\n` +
+    `Muito obrigado pela sua compra! Salve este número para receber em primeira mão as novidades e condições especiais para clientes Mens Wear.`
   )
 }
 
 export function msgContato(nomeCliente: string, vendedor: string) {
-  return `Olá, ${primeiroNome(nomeCliente)}! Tudo bem? Aqui é ${primeiroNome(vendedor)}, da Mensuar. `
+  return `Olá, ${primeiroNome(nomeCliente)}! Tudo bem? Aqui é ${primeiroNome(vendedor)}, da Mens Wear. `
 }

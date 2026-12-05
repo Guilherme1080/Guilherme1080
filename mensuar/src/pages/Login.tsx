@@ -33,9 +33,9 @@ export function Login() {
     <div className="login">
       <div className="login-marca">
         <div className="login-logo">
-          <img src="/logo-t.png" alt="Mensuar" />
+          <img src="/logo-t.png" alt="Mens Wear" />
         </div>
-        <h1>MENSUAR</h1>
+        <h1>MENS WEAR</h1>
         <p className="muted">Sistema da loja</p>
       </div>
       <form className="login-form" onSubmit={enviar}>
@@ -56,7 +56,7 @@ export function Login() {
           Entrar
         </Botao>
       </form>
-      <p className="login-rodape muted">© {new Date().getFullYear()} Mensuar</p>
+      <p className="login-rodape muted">© {new Date().getFullYear()} Mens Wear</p>
     </div>
   )
 }
@@ -117,7 +117,7 @@ export function TrocaObrigatoria() {
     <div className="login">
       <div className="login-marca">
         <div className="login-logo login-logo-p">
-          <img src="/logo-t.png" alt="Mensuar" />
+          <img src="/logo-t.png" alt="Mens Wear" />
         </div>
         <h1 className="h-menor">Olá, {usuario?.nome}!</h1>
       </div>

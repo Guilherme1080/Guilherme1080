@@ -73,7 +73,7 @@ export function Vendas() {
     const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }))
     const a = document.createElement('a')
     a.href = url
-    a.download = `vendas-mensuar-${ini}-a-${fim}.csv`
+    a.download = `vendas-menswear-${ini}-a-${fim}.csv`
     a.click()
     setTimeout(() => URL.revokeObjectURL(url), 1000)
   }

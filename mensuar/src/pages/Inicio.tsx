@@ -25,7 +25,7 @@ export function Inicio() {
       <div className="inicio-cab">
         <div>
           <p className="muted">{saudacao},</p>
-          <h1>{admin ? 'Loja Mensuar' : primeiroNome(usuario?.nome)}</h1>
+          <h1>{admin ? 'Loja Mens Wear' : primeiroNome(usuario?.nome)}</h1>
         </div>
         <NavMes ano={am.ano} mes={am.mes} onChange={(ano, mes) => setAm({ ano, mes })} />
       </div>
