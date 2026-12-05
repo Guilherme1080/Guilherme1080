@@ -19,7 +19,12 @@ Feito para celular primeiro (funciona também no computador e pode ser instalado
    insert into app.usuarios (nome, usuario, senha_hash, papel, vende) values
      ('Loja Mensuar', 'admin', extensions.crypt('SENHA-AQUI', extensions.gen_salt('bf', 10)), 'admin', false);
    ```
-3. Na Vercel, defina `VITE_SUPABASE_URL` e `VITE_SUPABASE_ANON_KEY` (chave pública/publishable) e use a pasta `mensuar` como Root Directory.
+3. Na Vercel, use a pasta `mensuar` como Root Directory. O endereço do Supabase e a chave pública
+   (publishable) ficam em `.env.production`; nunca coloque a chave secreta (service_role) aqui.
+
+## Publicação
+O projeto `mensuar` da Vercel está ligado a este repositório: cada envio ao branch `main`
+publica o site em https://mensuar.vercel.app. Outros branches geram só uma versão de teste.
 
 ## Desenvolvimento local
 ```bash
