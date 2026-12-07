@@ -376,7 +376,7 @@ function ParaHoje() {
   const itens = [
     { n: contadores.lembretes, txt: contadores.lembretes === 1 ? 'mensagem pós-venda para mandar' : 'mensagens pós-venda para mandar', cor: 'alerta', ic: 'whatsapp', href: '#/lembretes' },
     { n: contadores.aniversarios, txt: contadores.aniversarios === 1 ? 'aniversariante para dar parabéns' : 'aniversariantes para dar parabéns', cor: 'info', ic: 'bolo', href: '#/aniversarios' },
-    ...(admin ? [{ n: contadores.delta_pedidos, txt: contadores.delta_pedidos === 1 ? 'pedido de delta para aprovar' : 'pedidos de delta para aprovar', cor: 'ok', ic: 'dinheiro', href: '#/delta' }] : []),
+    ...(admin ? [{ n: contadores.delta_pedidos, txt: contadores.delta_pedidos === 1 ? 'pedido de guelta para aprovar' : 'pedidos de guelta para aprovar', cor: 'ok', ic: 'dinheiro', href: '#/delta' }] : []),
   ].filter((i) => i.n > 0)
   if (!itens.length && (admin || !contadores.delta_saldo)) return null
   return (
@@ -393,7 +393,7 @@ function ParaHoje() {
           <a href="#/delta" className="alerta alerta-neutro">
             <Icone nome="dinheiro" tam={18} />
             <b>{dinheiro(contadores.delta_saldo)}</b>
-            <span>de delta acumulado</span>
+            <span>de guelta acumulada</span>
           </a>
         )}
       </div>

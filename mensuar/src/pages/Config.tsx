@@ -68,7 +68,7 @@ export function Configuracoes() {
 
   return (
     <div className="pagina pagina-estreita com-rodape-fixo">
-      <Cabecalho titulo="Configurações" sub="Regras do cashback, lembretes, delta e textos das mensagens" voltar={() => history.back()} />
+      <Cabecalho titulo="Configurações" sub="Regras do cashback, lembretes, guelta e textos das mensagens" voltar={() => history.back()} />
 
       <Card titulo="Cashback">
         <Alternar ligado={c.cashback_ativo} onChange={(v) => up({ cashback_ativo: v })} rotulo="Gerar cashback nas vendas"
@@ -110,7 +110,7 @@ export function Configuracoes() {
         </div>
       </Card>
 
-      <Card titulo="Delta dos vendedores">
+      <Card titulo="Guelta dos vendedores">
         <div className="grade-2">
           <Campo rotulo="Percentual" dica="Sobre o valor da venda">
             <Numero valor={c.delta_pct} onChange={(n) => up({ delta_pct: n })} sufixo="%" passo={0.1} />
@@ -119,7 +119,7 @@ export function Configuracoes() {
             <Numero valor={c.delta_fotos_dias} onChange={(n) => up({ delta_fotos_dias: n })} sufixo="dias" max={3650} />
           </Campo>
         </div>
-        <Campo rotulo="Formas de pagamento que dão delta" dica="Vendas com desconto ou cashback nunca entram">
+        <Campo rotulo="Formas de pagamento que dão guelta" dica="Vendas com desconto ou cashback nunca entram">
           <Chips multi opcoes={FORMAS_PAGAMENTO.map((f) => ({ v: f, r: f }))} valor={c.delta_formas}
             onChange={(f) => up({ delta_formas: c.delta_formas.includes(f) ? c.delta_formas.filter((x) => x !== f) : [...c.delta_formas, f] })} />
         </Campo>

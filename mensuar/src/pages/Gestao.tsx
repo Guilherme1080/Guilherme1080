@@ -18,11 +18,11 @@ export function Mais() {
         { rota: 'clientes', icone: 'clientes', titulo: 'Clientes', sub: 'Cadastro e contato' },
         { rota: 'aniversarios', icone: 'bolo', titulo: 'Aniversários', sub: 'Parabéns no dia certo', badge: contadores.aniversarios },
         { rota: 'cashback', icone: 'cupom', titulo: 'Cashback', sub: 'Cupons dos clientes' },
-        { rota: 'delta', icone: 'dinheiro', titulo: 'Delta', sub: contadores.delta_pedidos ? 'Pedidos para aprovar' : 'Comissão dos vendedores', badge: contadores.delta_pedidos },
+        { rota: 'delta', icone: 'dinheiro', titulo: 'Guelta', sub: contadores.delta_pedidos ? 'Pedidos para aprovar' : 'Comissão dos vendedores', badge: contadores.delta_pedidos },
         { rota: 'metas', icone: 'alvo', titulo: 'Metas', sub: 'Meta mensal de cada vendedor' },
         { rota: 'equipe', icone: 'equipe', titulo: 'Equipe', sub: 'Logins e senhas' },
         { rota: 'produtos', icone: 'caixa', titulo: 'Produtos', sub: 'Catálogo de peças' },
-        { rota: 'config', icone: 'config', titulo: 'Configurações', sub: 'Cashback, lembretes, delta e mensagens' },
+        { rota: 'config', icone: 'config', titulo: 'Configurações', sub: 'Cashback, lembretes, guelta e mensagens' },
         { rota: 'conta', icone: 'usuario', titulo: 'Minha conta', sub: usuario?.nome },
       ]
     : [

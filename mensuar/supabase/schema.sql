@@ -826,10 +826,10 @@ begin
              qtd = (select count(*) from app.delta_lancamentos l where l.solicitacao_id = s.id and l.status = 'solicitado')
        where s.id = r.solicitacao_id and s.status = 'pendente';
     end if;
-    v_avisos := v_avisos || 'O delta desta venda foi retirado do saldo do vendedor.'::text;
+    v_avisos := v_avisos || 'A guelta desta venda foi retirada do saldo do vendedor.'::text;
   end loop;
   if exists (select 1 from app.delta_lancamentos where venda_id = p_id and status = 'pago') then
-    v_avisos := v_avisos || 'Atenção: o delta desta venda já tinha sido pago ao vendedor.'::text;
+    v_avisos := v_avisos || 'Atenção: a guelta desta venda já tinha sido paga ao vendedor.'::text;
   end if;
 
   return jsonb_build_object('ok', true, 'avisos', to_jsonb(v_avisos));
@@ -1314,7 +1314,7 @@ begin
   v_formas := coalesce((select jsonb_agg(distinct trim(x)) from jsonb_array_elements_text(
       case when jsonb_typeof(p_cfg->'delta_formas') = 'array' then p_cfg->'delta_formas' else '[]'::jsonb end) x
       where trim(x) <> ''), '[]'::jsonb);
-  if jsonb_array_length(v_formas) = 0 then raise exception 'Escolha pelo menos uma forma de pagamento para o delta'; end if;
+  if jsonb_array_length(v_formas) = 0 then raise exception 'Escolha pelo menos uma forma de pagamento para a guelta'; end if;
 
   foreach t in array array['agradecimento','oferta','chopp','cashback'] loop
     l := l || jsonb_build_object(t, jsonb_build_object(
@@ -1337,7 +1337,7 @@ begin
     'cashback_pct', app.cfg_num(p_cfg, 'cashback_pct', 0, 100, 'Percentual de cashback'),
     'cashback_min_pago_pct', app.cfg_num(p_cfg, 'cashback_min_pago_pct', 0, 100, 'Pagamento mínimo'),
     'cashback_validade_dias', app.cfg_num(p_cfg, 'cashback_validade_dias', 0, 3650, 'Validade do cashback')::int,
-    'delta_pct', app.cfg_num(p_cfg, 'delta_pct', 0, 100, 'Percentual do delta'),
+    'delta_pct', app.cfg_num(p_cfg, 'delta_pct', 0, 100, 'Percentual da guelta'),
     'delta_formas', v_formas,
     'delta_fotos_dias', app.cfg_num(p_cfg, 'delta_fotos_dias', 0, 3650, 'Prazo das fotos')::int,
     'lembretes', l,
@@ -1728,7 +1728,7 @@ begin
     if not found then raise exception 'Vendedor inválido'; end if;
   else
     vd := u;
-    if not vd.vende then raise exception 'Apenas vendedores acumulam delta'; end if;
+    if not vd.vende then raise exception 'Apenas vendedores acumulam guelta'; end if;
   end if;
   v_formas := array(select jsonb_array_elements_text(cfg->'delta_formas'));
   v_pct := (cfg->>'delta_pct')::numeric;
@@ -1738,11 +1738,11 @@ begin
     if not found or v.vendedor_id <> vd.id then raise exception 'Venda não encontrada para este vendedor'; end if;
     if v.cancelada then raise exception 'Esta venda foi cancelada'; end if;
     if not (v.forma_pagamento = any (v_formas)) then
-      raise exception 'Só entram no delta vendas pagas em %', array_to_string(v_formas, ', ');
+      raise exception 'Só entram na guelta vendas pagas em %', array_to_string(v_formas, ', ');
     end if;
-    if v.desconto > 0 or v.cashback_usado > 0 then raise exception 'Venda com desconto ou cashback não entra no delta'; end if;
+    if v.desconto > 0 or v.cashback_usado > 0 then raise exception 'Venda com desconto ou cashback não entra na guelta'; end if;
     if exists (select 1 from app.delta_lancamentos where venda_id = v.id and status <> 'recusado') then
-      raise exception 'Esta venda já está no delta';
+      raise exception 'Esta venda já está na guelta';
     end if;
     v_valor := v.total; v_data := v.data;
     v_cli := coalesce((select nome from app.clientes where id = v.cliente_id), v.cliente_nome);
@@ -1798,7 +1798,7 @@ language plpgsql security definer set search_path = app, public, extensions, pg_
 declare u app.usuarios; s app.delta_solicitacoes; v_qtd int; v_valor numeric; v_de date; v_ate date;
 begin
   u := app.usuario_da_sessao(p_token);
-  if not u.vende then raise exception 'Apenas vendedores solicitam delta'; end if;
+  if not u.vende then raise exception 'Apenas vendedores solicitam guelta'; end if;
   perform 1 from app.usuarios where id = u.id for update;   -- evita pedido duplicado por clique duplo
   if exists (select 1 from app.delta_solicitacoes where vendedor_id = u.id and status = 'pendente') then
     raise exception 'Você já tem uma solicitação aguardando aprovação';
@@ -1806,7 +1806,7 @@ begin
   select count(*), coalesce(sum(valor_delta), 0), min(data_venda), max(data_venda)
     into v_qtd, v_valor, v_de, v_ate
     from app.delta_lancamentos where vendedor_id = u.id and status = 'acumulando';
-  if v_qtd = 0 then raise exception 'Nenhum delta acumulado para solicitar'; end if;
+  if v_qtd = 0 then raise exception 'Nenhuma guelta acumulada para solicitar'; end if;
   insert into app.delta_solicitacoes (vendedor_id, valor_solicitado, qtd, periodo_de, periodo_ate, obs_vendedor)
   values (u.id, v_valor, v_qtd, v_de, v_ate, left(nullif(trim(p_obs), ''), 300))
   returning * into s;

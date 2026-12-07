@@ -17,7 +17,7 @@ Feito para celular primeiro (funciona também no computador e pode ser instalado
 - **Cashback**: 10% de cada compra vira um cupom de uso único (código `MW…`). Na próxima compra o
   cliente paga no mínimo 63% (o cashback cobre até 37%). O que sobrar do cupom vira um cupom novo.
   Cancelar uma venda devolve o cashback usado e anula o gerado.
-- **Delta**: 3% do vendedor nas vendas no Pix sem desconto e sem cashback. O vendedor lança com foto do
+- **Guelta**: 3% do vendedor nas vendas no Pix sem desconto e sem cashback. O vendedor lança com foto do
   comprovante e da boleta e pede o pagamento; o administrador confere, recusa o que não estiver certo
   e autoriza. As fotos são apagadas 60 dias depois da decisão.
 - Tudo isso (percentuais, prazos, formas de pagamento e textos das mensagens) se ajusta em

@@ -63,7 +63,7 @@ function PainelVendedor({ vendedorId, voltar }: { vendedorId?: string; voltar?: 
     }
   }
 
-  const titulo = vendedorId && p ? `Delta · ${p.vendedor.nome}` : 'Meu delta'
+  const titulo = vendedorId && p ? `Guelta · ${p.vendedor.nome}` : 'Minha guelta'
   return (
     <div className="pagina">
       <Cabecalho titulo={titulo} voltar={voltar}
@@ -71,7 +71,7 @@ function PainelVendedor({ vendedorId, voltar }: { vendedorId?: string; voltar?: 
       {carregando && !p ? <Carregando /> : erro && !p ? <Erro msg={erro} tentar={() => recarregar()} /> : p && (
         <>
           <Card className="delta-saldo">
-            <span className="stat-rot">Delta acumulado</span>
+            <span className="stat-rot">Guelta acumulada</span>
             <strong className="valor-g">{dinheiro(p.saldo.valor)}</strong>
             <span className="muted">
               {p.saldo.qtd === 0 ? 'Nenhuma venda lançada ainda' : <>{p.saldo.qtd} {p.saldo.qtd === 1 ? 'venda' : 'vendas'} · {dinheiro(p.saldo.vendas)} vendidos · {periodo(p.saldo.desde, p.saldo.ate)}</>}
@@ -79,7 +79,7 @@ function PainelVendedor({ vendedorId, voltar }: { vendedorId?: string; voltar?: 
             <div className="linha-btns">
               <Botao icone="plus" onClick={() => setNovo(null)}>Lançar venda</Botao>
               {!vendedorId && (
-                <Botao variante="primario" icone="dinheiro" disabled={!p.saldo.qtd || !!p.pendente} onClick={() => setSolicitar(true)}>Solicitar delta</Botao>
+                <Botao variante="primario" icone="dinheiro" disabled={!p.saldo.qtd || !!p.pendente} onClick={() => setSolicitar(true)}>Solicitar guelta</Botao>
               )}
             </div>
             {!vendedorId && p.pendente && <p className="muted mini">Você já tem uma solicitação aguardando. O que lançar agora entra na próxima.</p>}
@@ -118,7 +118,7 @@ function PainelVendedor({ vendedorId, voltar }: { vendedorId?: string; voltar?: 
 
           <Card titulo={`Lançamentos acumulando (${p.lancamentos.length})`}>
             {p.lancamentos.length === 0 ? (
-              <p className="muted">Lance aqui cada venda no {p.formas.join('/')} sem desconto: escolha a venda, anexe a foto do comprovante e da boleta. O valor do delta é calculado sozinho.</p>
+              <p className="muted">Lance aqui cada venda no {p.formas.join('/')} sem desconto: escolha a venda, anexe a foto do comprovante e da boleta. O valor da guelta é calculado sozinho.</p>
             ) : (
               <ListaLanc itens={p.lancamentos} onExcluir={excluir} />
             )}
@@ -256,7 +256,7 @@ function VerFotos({ l, fechar }: { l: DeltaLanc; fechar: () => void }) {
   )
 }
 
-// ---------------------------------------------------------------- Lançar venda no delta
+// ---------------------------------------------------------------- Lançar venda na guelta
 function SlotFoto({ rotulo, dica, valor, onChange }: { rotulo: string; dica: string; valor: Anexo | null; onChange: (a: Anexo | null) => void }) {
   const toast = useToast()
   const ref = useRef<HTMLInputElement>(null)
@@ -316,7 +316,7 @@ function NovoLancamento({ painel: p, vendaInicial, vendedorId, fechar, aoSalvar 
 
   const venda = !manual ? p.elegiveis.find((v) => v.id === vendaId) : undefined
   const base = manual ? lerDinheiro(valor) || 0 : venda?.total || 0
-  const delta = Math.round(base * p.pct) / 100
+  const guelta = Math.round(base * p.pct) / 100
 
   async function salvar() {
     if (!manual && !venda) return toast('Escolha a venda', 'erro')
@@ -335,7 +335,7 @@ function NovoLancamento({ painel: p, vendaInicial, vendedorId, fechar, aoSalvar 
           boleta: { mime: boleta.mime, nome: boleta.nome, base64: boleta.base64 },
         },
       })
-      toast(`Lançado! +${dinheiro(delta)} no delta`)
+      toast(`Lançado! +${dinheiro(guelta)} na guelta`)
       fechar()
       aoSalvar()
     } catch (e) {
@@ -346,10 +346,10 @@ function NovoLancamento({ painel: p, vendaInicial, vendedorId, fechar, aoSalvar 
   }
 
   return (
-    <Folha aberta fechar={fechar} titulo="Lançar venda no delta"
+    <Folha aberta fechar={fechar} titulo="Lançar venda na guelta"
       rodape={
         <Botao variante="primario" bloco tam="g" carregando={salvando} onClick={salvar}>
-          {base > 0 ? `Lançar · +${dinheiro(delta)}` : 'Lançar'}
+          {base > 0 ? `Lançar · +${dinheiro(guelta)}` : 'Lançar'}
         </Botao>
       }>
       {!manual ? (
@@ -395,7 +395,7 @@ function NovoLancamento({ painel: p, vendaInicial, vendedorId, fechar, aoSalvar 
       {base > 0 && (
         <div className="calc-delta">
           <span>{dinheiro(base)} × {pctTxt(p.pct)}</span>
-          <b>= {dinheiro(delta)}</b>
+          <b>= {dinheiro(guelta)}</b>
         </div>
       )}
     </Folha>
@@ -420,7 +420,7 @@ function Solicitar({ p, fechar, aoSalvar }: { p: DeltaPainel; fechar: () => void
     }
   }
   return (
-    <Folha aberta fechar={fechar} titulo="Solicitar delta"
+    <Folha aberta fechar={fechar} titulo="Solicitar guelta"
       rodape={<Botao variante="primario" bloco tam="g" carregando={salvando} onClick={enviar}>Enviar solicitação de {dinheiro(p.saldo.valor)}</Botao>}>
       <div className="grade-3">
         <Stat destaque rotulo="Valor" valor={dinheiro(p.saldo.valor)} />
@@ -499,7 +499,7 @@ function DetalheSol({ id, fechar, onDecidir }: { id: string; fechar: () => void;
   }
 
   return (
-    <Folha aberta larga fechar={fechar} titulo={s ? `Delta #${s.numero} · ${s.vendedor_nome}` : 'Solicitação'}
+    <Folha aberta larga fechar={fechar} titulo={s ? `Guelta #${s.numero} · ${s.vendedor_nome}` : 'Solicitação'}
       rodape={decidir && (
         <div className="linha-btns linha-btns-dec">
           <Botao variante="perigo" onClick={recusarTudo} disabled={salvando}>Recusar</Botao>
@@ -548,7 +548,7 @@ function PainelAdmin({ abrirVendedor }: { abrirVendedor: (id: string) => void })
 
   return (
     <div className="pagina">
-      <Cabecalho titulo="Delta" sub={d ? `${pctTxt(d.pct)} das vendas no ${d.formas.join(' / ')} sem desconto` : 'Comissão dos vendedores'}
+      <Cabecalho titulo="Guelta" sub={d ? `${pctTxt(d.pct)} das vendas no ${d.formas.join(' / ')} sem desconto` : 'Comissão dos vendedores'}
         acao={admin && <a className="btn btn-fantasma btn-p" href="#/config"><Icone nome="config" tam={16} /><span className="btn-txt">Regras</span></a>} />
       {carregando && !d ? <Carregando /> : erro && !d ? <Erro msg={erro} tentar={() => recarregar()} /> : d && (
         <>
@@ -567,7 +567,7 @@ function PainelAdmin({ abrirVendedor }: { abrirVendedor: (id: string) => void })
               </div>
             </Card>
           ) : (
-            <div className="alerta alerta-ok"><Icone nome="check" /><span>Nenhuma solicitação de delta aguardando.</span></div>
+            <div className="alerta alerta-ok"><Icone nome="check" /><span>Nenhuma solicitação de guelta aguardando.</span></div>
           )}
 
           <div className="grade-3">
@@ -602,7 +602,7 @@ function PainelAdmin({ abrirVendedor }: { abrirVendedor: (id: string) => void })
             )}
           </Card>
           {d.pendentes.length === 0 && d.vendedores.every((v) => !v.qtd) && d.historico.length === 0 && (
-            <Vazio icone="dinheiro" titulo="Ainda sem delta" texto="Cada vendedor lança as vendas no Pix sem desconto com a foto do comprovante e da boleta. Quando pedir o pagamento, aparece aqui." />
+            <Vazio icone="dinheiro" titulo="Ainda sem guelta" texto="Cada vendedor lança as vendas no Pix sem desconto com a foto do comprovante e da boleta. Quando pedir o pagamento, aparece aqui." />
           )}
           {abrir && <DetalheSol id={abrir} fechar={() => setAbrir(null)} onDecidir={() => recarregar(true)} />}
         </>

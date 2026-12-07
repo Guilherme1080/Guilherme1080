@@ -332,7 +332,7 @@ export function NovaVenda() {
           <div className="totais-total"><span>{cbUsado > 0 ? 'Cliente paga' : 'Total'}</span><strong>{dinheiro(total)}</strong></div>
         </div>
         {cbGanho > 0 && <p className="muted mini"><Icone nome="presente" tam={13} /> Com esta compra o cliente ganha <b>{dinheiro(cbGanho)}</b> de cashback ({config.cashback_pct}%).</p>}
-        {deltaElegivel && <p className="muted mini"><Icone nome="dinheiro" tam={13} /> Venda no {f.forma} sem desconto: conta para o delta do vendedor ({config.delta_pct}%).</p>}
+        {deltaElegivel && <p className="muted mini"><Icone nome="dinheiro" tam={13} /> Venda no {f.forma} sem desconto: conta para a guelta do vendedor ({config.delta_pct}%).</p>}
       </Passo>
 
       <Passo n={5} titulo="Ajuste / alfaiataria">
@@ -789,7 +789,7 @@ function Sucesso({ r, novaVenda }: { r: Resultado; novaVenda: () => void }) {
         </div>
       )}
       {r.delta_elegivel && (
-        <p className="aviso-suave mini"><Icone nome="dinheiro" tam={14} /> Venda no {r.forma_pagamento} sem desconto: {r.vendedor_nome.split(' ')[0]} pode lançar no Delta com a foto do comprovante e da boleta.</p>
+        <p className="aviso-suave mini"><Icone nome="dinheiro" tam={14} /> Venda no {r.forma_pagamento} sem desconto: {r.vendedor_nome.split(' ')[0]} pode lançar na Guelta com a foto do comprovante e da boleta.</p>
       )}
 
       <div className="sucesso-btns">

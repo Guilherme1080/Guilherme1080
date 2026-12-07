@@ -210,7 +210,7 @@ function DetalheVenda({ v, fechar, aoMudar }: { v: Venda; fechar: () => void; ao
           {saldo && <>Sobra do cashback: <b>{dinheiro(saldo.valor)}</b> ({saldo.codigo}).</>}
         </div>
       )}
-      {!v.cancelada && v.delta_elegivel && <p className="muted mini"><Icone nome="dinheiro" tam={13} /> Conta para o delta ({config.delta_pct}%): {v.forma_pagamento} sem desconto.</p>}
+      {!v.cancelada && v.delta_elegivel && <p className="muted mini"><Icone nome="dinheiro" tam={13} /> Conta para a guelta ({config.delta_pct}%): {v.forma_pagamento} sem desconto.</p>}
       {v.observacoes && <p className="obs">{v.observacoes}</p>}
       {v.ajustes > 0 && <a className="link" href="#/ajustes" onClick={fechar}><Icone nome="tesoura" tam={14} /> Ver ajustes</a>}
       {v.cliente_whatsapp && <LinkWhats href={linkWhatsApp(v.cliente_whatsapp)} bloco>Conversar no WhatsApp</LinkWhats>}

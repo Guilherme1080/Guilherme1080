@@ -643,6 +643,7 @@ input::placeholder, textarea::placeholder { color: #55555d; }
 /* delta */
 .delta-saldo { display: flex; flex-direction: column; gap: 6px; background: linear-gradient(160deg, #15171b, #0a0a0c); }
 .delta-saldo .linha-btns { margin-top: 8px; }
+@media (max-width: 420px) { .delta-saldo .linha-btns { flex-direction: column; } .delta-saldo .linha-btns > * { width: 100%; flex: none; } }
 .delta-pend { border-color: rgba(251, 191, 36, 0.35); }
 .delta-pend .btn { align-self: flex-start; }
 .elegiveis { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }

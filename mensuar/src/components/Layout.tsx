@@ -35,7 +35,7 @@ export function Layout({ rota, children }: { rota: string; children: ReactNode }
         { rota: 'inicio', rotulo: 'Início', icone: 'inicio' },
         { rota: 'clientes', rotulo: 'Clientes', icone: 'clientes' },
         { rota: 'lembretes', rotulo: 'Lembretes', icone: 'sino', badge: lemb },
-        { rota: 'delta', rotulo: 'Delta', icone: 'dinheiro' },
+        { rota: 'delta', rotulo: 'Guelta', icone: 'dinheiro' },
         { rota: 'mais', rotulo: 'Mais', icone: 'mais', badge: urgentes },
       ]
 
@@ -49,7 +49,7 @@ export function Layout({ rota, children }: { rota: string; children: ReactNode }
         { rota: 'aniversarios', rotulo: 'Aniversários', icone: 'bolo', badge: contadores.aniversarios },
         { rota: 'ajustes', rotulo: 'Ajustes', icone: 'tesoura', badge: urgentes },
         { rota: 'cashback', rotulo: 'Cashback', icone: 'cupom' },
-        { rota: 'delta', rotulo: 'Delta', icone: 'dinheiro', badge: contadores.delta_pedidos },
+        { rota: 'delta', rotulo: 'Guelta', icone: 'dinheiro', badge: contadores.delta_pedidos },
         { rota: 'metas', rotulo: 'Metas', icone: 'alvo' },
         { rota: 'equipe', rotulo: 'Equipe', icone: 'equipe' },
         { rota: 'produtos', rotulo: 'Produtos', icone: 'caixa' },
@@ -64,7 +64,7 @@ export function Layout({ rota, children }: { rota: string; children: ReactNode }
         { rota: 'vendas', rotulo: 'Minhas vendas', icone: 'recibo' },
         { rota: 'ajustes', rotulo: 'Ajustes', icone: 'tesoura', badge: urgentes },
         { rota: 'cashback', rotulo: 'Cashback', icone: 'cupom' },
-        { rota: 'delta', rotulo: 'Delta', icone: 'dinheiro' },
+        { rota: 'delta', rotulo: 'Guelta', icone: 'dinheiro' },
         { rota: 'conta', rotulo: 'Minha conta', icone: 'usuario' },
       ]
 
