@@ -7,6 +7,22 @@ Feito para celular primeiro (funciona também no computador e pode ser instalado
 - **Administrador** (login da loja): registra vendas, cadastra clientes, metas, equipe e produtos, acompanha os ajustes e vê todos os painéis e rankings.
 - **Vendedor** (Gabriel, Guilherme, Juan, Safyra): vê a própria meta (do mês e do dia), ranking, seus clientes (com botão de WhatsApp), suas vendas e os ajustes dos seus clientes.
 
+## Fidelidade (v2)
+- **Aniversários**: data de nascimento no cadastro (ano opcional). A aba *Aniversários* mostra quem faz
+  aniversário hoje, quem passou e quem vem por aí, com mensagem pronta no WhatsApp.
+- **Lembretes pós-venda**: obrigado (4 dias), oferta de peças com base na compra (15), convite para o
+  chopp (30) e aviso de cashback (45). Cada lembrete tem mensagem pronta assinada pelo vendedor
+  ("bom dia / boa tarde / boa noite" conforme a hora). Se o cliente comprou de novo, os lembretes da
+  compra anterior somem.
+- **Cashback**: 10% de cada compra vira um cupom de uso único (código `MW…`). Na próxima compra o
+  cliente paga no mínimo 63% (o cashback cobre até 37%). O que sobrar do cupom vira um cupom novo.
+  Cancelar uma venda devolve o cashback usado e anula o gerado.
+- **Delta**: 3% do vendedor nas vendas no Pix sem desconto e sem cashback. O vendedor lança com foto do
+  comprovante e da boleta e pede o pagamento; o administrador confere, recusa o que não estiver certo
+  e autoriza. As fotos são apagadas 60 dias depois da decisão.
+- Tudo isso (percentuais, prazos, formas de pagamento e textos das mensagens) se ajusta em
+  *Mais › Configurações*. Os números vermelhos no menu mostram o que falta fazer hoje.
+
 ## Stack
 - Frontend: React + Vite + TypeScript (pasta `src/`), hospedado na Vercel.
 - Banco: Postgres no Supabase. Tabelas no schema privado `app`; o site só acessa funções RPC

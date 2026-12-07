@@ -5,26 +5,43 @@ import { dinheiro, lerDinheiro, mesNome } from '../lib/format'
 import type { Produto, Usuario } from '../lib/types'
 import { Alternar, Botao, Cabecalho, Campo, Card, Carregando, Erro, Folha, NavMes, Selo, Vazio } from '../components/ui'
 import { Icone } from '../components/Icone'
+import { ajustesUrgentes } from '../components/Layout'
 import { FormSenha } from './Login'
 
 // =====================================================================  MAIS
 export function Mais() {
-  const { usuario, sair } = useApp()
-  const itens = [
-    { rota: 'vendas', icone: 'recibo', titulo: 'Vendas', sub: 'Histórico, filtros e planilha' },
-    { rota: 'clientes', icone: 'clientes', titulo: 'Clientes', sub: 'Cadastro e contato' },
-    { rota: 'metas', icone: 'alvo', titulo: 'Metas', sub: 'Meta mensal de cada vendedor' },
-    { rota: 'equipe', icone: 'equipe', titulo: 'Equipe', sub: 'Logins e senhas' },
-    { rota: 'produtos', icone: 'caixa', titulo: 'Produtos', sub: 'Catálogo de peças' },
-    { rota: 'conta', icone: 'usuario', titulo: 'Minha conta', sub: usuario?.nome },
-  ]
+  const { usuario, admin, sair, contadores, ajustesAbertos, hoje } = useApp()
+  const urgentes = ajustesUrgentes(ajustesAbertos, hoje)
+  const itens: { rota: string; icone: string; titulo: string; sub?: string; badge?: number }[] = admin
+    ? [
+        { rota: 'vendas', icone: 'recibo', titulo: 'Vendas', sub: 'Histórico, filtros e planilha' },
+        { rota: 'clientes', icone: 'clientes', titulo: 'Clientes', sub: 'Cadastro e contato' },
+        { rota: 'aniversarios', icone: 'bolo', titulo: 'Aniversários', sub: 'Parabéns no dia certo', badge: contadores.aniversarios },
+        { rota: 'cashback', icone: 'cupom', titulo: 'Cashback', sub: 'Cupons dos clientes' },
+        { rota: 'delta', icone: 'dinheiro', titulo: 'Delta', sub: contadores.delta_pedidos ? 'Pedidos para aprovar' : 'Comissão dos vendedores', badge: contadores.delta_pedidos },
+        { rota: 'metas', icone: 'alvo', titulo: 'Metas', sub: 'Meta mensal de cada vendedor' },
+        { rota: 'equipe', icone: 'equipe', titulo: 'Equipe', sub: 'Logins e senhas' },
+        { rota: 'produtos', icone: 'caixa', titulo: 'Produtos', sub: 'Catálogo de peças' },
+        { rota: 'config', icone: 'config', titulo: 'Configurações', sub: 'Cashback, lembretes, delta e mensagens' },
+        { rota: 'conta', icone: 'usuario', titulo: 'Minha conta', sub: usuario?.nome },
+      ]
+    : [
+        { rota: 'vendas', icone: 'recibo', titulo: 'Minhas vendas', sub: 'Histórico do mês' },
+        { rota: 'ajustes', icone: 'tesoura', titulo: 'Ajustes', sub: 'Alfaiataria dos seus clientes', badge: urgentes },
+        { rota: 'aniversarios', icone: 'bolo', titulo: 'Aniversários', sub: 'Parabéns no dia certo', badge: contadores.aniversarios },
+        { rota: 'cashback', icone: 'cupom', titulo: 'Cashback', sub: 'Cupons dos seus clientes' },
+        { rota: 'conta', icone: 'usuario', titulo: 'Minha conta', sub: usuario?.nome },
+      ]
   return (
     <div className="pagina pagina-estreita">
       <Cabecalho titulo="Mais" />
       <div className="tiles">
         {itens.map((i) => (
           <a key={i.rota} className="tile" href={`#/${i.rota}`}>
-            <Icone nome={i.icone} tam={24} />
+            <span className="tile-ic">
+              <Icone nome={i.icone} tam={24} />
+              {!!i.badge && <b className="badge">{i.badge}</b>}
+            </span>
             <strong>{i.titulo}</strong>
             <small className="muted">{i.sub}</small>
           </a>
@@ -288,7 +305,7 @@ export function Conta() {
   const { usuario, admin, sair } = useApp()
   return (
     <div className="pagina pagina-estreita">
-      <Cabecalho titulo="Minha conta" voltar={admin ? () => ir('mais') : undefined} />
+      <Cabecalho titulo="Minha conta" voltar={() => ir('mais')} />
       <Card>
         <div className="cli">
           <span className="avatar avatar-g">{usuario?.nome?.[0]}</span>

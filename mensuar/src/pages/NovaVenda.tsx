@@ -1,16 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { rpc } from '../lib/api'
 import { ir, useApp, useToast } from '../lib/store'
-import { dataBR, dataCurta, diaSemana, dinheiro, diffDias, foneBR, foneValido, lerDinheiro, mascaraFone, relativo, somarDias } from '../lib/format'
+import { dataBR, dataCurta, diaSemana, dinheiro, diffDias, foneBR, foneValido, lerDinheiro, lerNascimento, mascaraFone, mascaraNascimento, relativo, somarDias, textoNascimento } from '../lib/format'
 import { FORMAS_PAGAMENTO, PECAS_AJUSTE, SERVICOS_AJUSTE, TAMANHOS } from '../lib/constantes'
 import { linkWhatsApp, msgObrigado } from '../lib/whatsapp'
-import type { Cliente, Produto } from '../lib/types'
+import { limiteCashback, msgCashbackLembrete, msgCupom } from '../lib/mensagens'
+import type { Cliente, Cupom, CupomConsulta, Produto } from '../lib/types'
 import { Alternar, Botao, Busca, Campo, Chips, Folha, LinkWhats, Passo, Segmentos, Selo, Vazio, cx } from '../components/ui'
 import { Icone } from '../components/Icone'
+import { CodigoCupom, EnviarMensagem } from '../components/Mensagem'
 
 interface ItemForm { key: string; produto_id: string | null; produto_nome: string; tamanho: string; quantidade: number; valor: string; ajustavel: boolean }
 interface AjusteForm { peca: string; servicos: string[]; descricao: string; data_cliente: string; data_alfaiate: string; alfaiateManual: boolean; enviado: boolean }
-interface NovoCli { nome: string; whatsapp: string; tam_camisa: string; tam_calca: string; tam_paleto: string; observacoes: string }
+interface NovoCli { nome: string; whatsapp: string; nasc: string; tam_camisa: string; tam_calca: string; tam_paleto: string; observacoes: string }
+interface CupomForm { codigo: string; valor: number; expira_em: string | null; cliente_id: string }
 type ModoCli = 'existente' | 'novo' | 'sem'
 interface Form {
   vendedorId: string | null
@@ -26,6 +29,8 @@ interface Form {
   ajuste: AjusteForm
   data: string
   obs: string
+  cupons: CupomForm[]
+  nascExistente: string
 }
 
 const RASCUNHO = 'mensuar:rascunho-venda'
@@ -34,24 +39,28 @@ const novoKey = () => Math.random().toString(36).slice(2)
 function formVazio(hoje: string): Form {
   return {
     vendedorId: null, itens: [], forma: null, parcelas: '2', desconto: '', modoCli: null, cliente: null,
-    novo: { nome: '', whatsapp: '', tam_camisa: '', tam_calca: '', tam_paleto: '', observacoes: '' },
+    novo: { nome: '', whatsapp: '', nasc: '', tam_camisa: '', tam_calca: '', tam_paleto: '', observacoes: '' },
     nomeAvulso: '', ajusteOn: false,
     ajuste: { peca: 'Terno', servicos: [], descricao: '', data_cliente: '', data_alfaiate: '', alfaiateManual: false, enviado: false },
-    data: hoje, obs: '',
+    data: hoje, obs: '', cupons: [], nascExistente: '',
   }
 }
 
-interface Resultado { id: string; numero: number; total: number; data: string; vendedor_nome: string; ajuste_numero: number | null; cliente: Cliente | null; dataEntrega?: string }
+interface Resultado {
+  id: string; numero: number; total: number; subtotal: number; desconto: number; cashback_usado: number; data: string
+  forma_pagamento: string; vendedor_nome: string; ajuste_numero: number | null; cliente: Cliente | null; dataEntrega?: string
+  cupom: Cupom | null; cupom_saldo: Cupom | null; delta_elegivel: boolean
+}
 
 export function NovaVenda() {
-  const { vendedores, produtos, hoje, recarregarAjustes } = useApp()
+  const { vendedores, produtos, hoje, config, recarregarAjustes, recarregarContadores } = useApp()
   const toast = useToast()
   const [f, setF] = useState<Form>(() => {
     try {
       const r = localStorage.getItem(RASCUNHO)
       if (r) {
         const salvo = JSON.parse(r) as Form & { salvoEm?: string }
-        if (salvo.salvoEm === hoje) return { ...formVazio(hoje), ...salvo }
+        if (salvo.salvoEm === hoje) return { ...formVazio(hoje), ...salvo, novo: { ...formVazio(hoje).novo, ...salvo.novo } }
       }
     } catch { /* ignora */ }
     return formVazio(hoje)
@@ -80,7 +89,17 @@ export function NovaVenda() {
 
   const subtotal = f.itens.reduce((s, i) => s + (lerDinheiro(i.valor) || 0) * i.quantidade, 0)
   const desconto = lerDinheiro(f.desconto) || 0
-  const total = Math.max(subtotal - desconto, 0)
+  const base = Math.max(subtotal - desconto, 0)
+  // cashback: o cliente paga no mínimo X%; o cupom cobre só o resto
+  const cbDisp = f.cupons.reduce((t, c) => t + c.valor, 0)
+  const cbMax = Math.floor(Math.round(base * 100) * (100 - config.cashback_min_pago_pct) / 100) / 100
+  const cbUsado = f.cupons.length ? Math.max(0, Math.min(cbDisp, cbMax)) : 0
+  const cbSobra = Math.round((cbDisp - cbUsado) * 100) / 100
+  const total = Math.round((base - cbUsado) * 100) / 100
+  const clienteId = f.modoCli === 'existente' ? f.cliente?.id : null
+  const temCliente = (f.modoCli === 'existente' && !!f.cliente) || f.modoCli === 'novo'
+  const cbGanho = temCliente && config.cashback_ativo ? Math.round(total * config.cashback_pct) / 100 : 0
+  const deltaElegivel = !!f.forma && config.delta_formas.includes(f.forma) && desconto === 0 && cbUsado === 0 && total > 0
   const pecas = f.itens.reduce((s, i) => s + i.quantidade, 0)
 
   function addProduto(p: Produto | null, nomeLivre?: string) {
@@ -130,6 +149,13 @@ export function NovaVenda() {
       if (f.ajuste.data_alfaiate && f.ajuste.data_cliente && f.ajuste.data_alfaiate > f.ajuste.data_cliente) e.push('A data do alfaiate precisa ser antes da entrega ao cliente')
     }
     if (!f.data || f.data > hoje) e.push('Data da venda inválida')
+    if (f.cupons.length) {
+      if (!clienteId) e.push('Para usar o cashback, selecione o cliente dono do cupom (“Já é cliente”)')
+      else if (f.cupons.some((c) => c.cliente_id !== clienteId)) e.push('Há cupom de cashback de outro cliente. Remova o cupom ou troque o cliente.')
+      if (cbUsado <= 0) e.push('O valor da compra é baixo demais para usar o cashback')
+    }
+    if (f.modoCli === 'novo' && lerNascimento(f.novo.nasc, hoje) === 'erro') e.push('Aniversário inválido (use dia/mês, ex.: 15/03)')
+    if (f.modoCli === 'existente' && f.nascExistente && lerNascimento(f.nascExistente, hoje) === 'erro') e.push('Aniversário inválido (use dia/mês, ex.: 15/03)')
     return e
   }
 
@@ -146,9 +172,12 @@ export function NovaVenda() {
   async function salvar() {
     setSalvando(true)
     try {
+      const nascNovo = lerNascimento(f.novo.nasc, hoje)
+      const nascExist = lerNascimento(f.nascExistente, hoje)
+      const { nasc: _n, ...novoSemNasc } = f.novo
       const cliente =
-        f.modoCli === 'existente' && f.cliente ? { id: f.cliente.id }
-        : f.modoCli === 'novo' ? { cadastrar: true, ...f.novo, nome: f.novo.nome.trim() }
+        f.modoCli === 'existente' && f.cliente ? { id: f.cliente.id, ...(nascExist && nascExist !== 'erro' && !f.cliente.nasc_dia ? nascExist : {}) }
+        : f.modoCli === 'novo' ? { cadastrar: true, ...novoSemNasc, nome: f.novo.nome.trim(), ...(nascNovo && nascNovo !== 'erro' ? nascNovo : {}) }
         : f.nomeAvulso.trim() ? { cadastrar: false, nome: f.nomeAvulso.trim() } : null
       const r = await rpc<Resultado>('registrar_venda', {
         p_venda: {
@@ -160,6 +189,7 @@ export function NovaVenda() {
           parcelas: f.forma === 'Crédito parcelado' ? Number(f.parcelas) : null,
           observacoes: f.obs,
           cliente,
+          cupons: f.modoCli === 'existente' ? f.cupons.map((c) => c.codigo) : [],
           ajuste: f.ajusteOn
             ? { peca: f.ajuste.peca, servicos: f.ajuste.servicos, descricao: f.ajuste.descricao, data_cliente: f.ajuste.data_cliente, data_alfaiate: f.ajuste.data_alfaiate || null, enviado: f.ajuste.enviado }
             : null,
@@ -170,6 +200,7 @@ export function NovaVenda() {
       setConfirmar(false)
       toast(`Venda #${r.numero} registrada!`)
       if (f.ajusteOn) recarregarAjustes()
+      recarregarContadores()
       window.scrollTo(0, 0)
     } catch (e) {
       toast((e as Error).message, 'erro')
@@ -186,28 +217,7 @@ export function NovaVenda() {
   }
 
   if (resultado) {
-    const wa = resultado.cliente?.whatsapp ? linkWhatsApp(resultado.cliente.whatsapp, msgObrigado(resultado.cliente.nome, resultado.vendedor_nome)) : null
-    return (
-      <div className="pagina pagina-estreita">
-        <div className="sucesso">
-          <div className="sucesso-ic"><Icone nome="check" tam={38} /></div>
-          <h1>Venda registrada</h1>
-          <p className="muted">#{resultado.numero} · {dataBR(resultado.data)} · {resultado.vendedor_nome}</p>
-          <strong className="valor-g">{dinheiro(resultado.total)}</strong>
-          {resultado.cliente && <p>Cliente: <b>{resultado.cliente.nome}</b></p>}
-          {resultado.ajuste_numero && resultado.dataEntrega && (
-            <div className="aviso-suave">
-              <Icone nome="tesoura" tam={16} /> Ajuste #{resultado.ajuste_numero} registrado. Entrega ao cliente: <b>{dataCurta(resultado.dataEntrega)}</b>. O sistema vai avisar quando for dia de pegar no alfaiate.
-            </div>
-          )}
-          <div className="sucesso-btns">
-            {wa && <LinkWhats href={wa} tam="g" bloco>Enviar agradecimento</LinkWhats>}
-            <Botao variante="primario" tam="g" bloco icone="plus" onClick={novaVenda}>Nova venda</Botao>
-            <Botao tam="g" bloco onClick={() => ir('inicio')}>Ir para o início</Botao>
-          </div>
-        </div>
-      </div>
-    )
+    return <Sucesso r={resultado} novaVenda={novaVenda} />
   }
 
   return (
@@ -271,7 +281,33 @@ export function NovaVenda() {
         </div>
       </Passo>
 
-      <Passo n={3} titulo="Pagamento">
+      <Passo n={3} titulo="Cliente">
+        <p className="muted mini">O cliente quer fazer o cadastro? (com cadastro, ele entra na lista do vendedor e recebe avisos pelo WhatsApp)</p>
+        <Segmentos<ModoCli>
+          opcoes={[{ v: 'novo', r: 'Novo cadastro' }, { v: 'existente', r: 'Já é cliente' }, { v: 'sem', r: 'Sem cadastro' }]}
+          valor={f.modoCli as ModoCli}
+          onChange={(v) => up({ modoCli: v })}
+        />
+        {f.modoCli === 'existente' && (
+          <>
+            <BuscaCliente selecionado={f.cliente} onSelect={(c) => up({ cliente: c, nascExistente: '', cupons: f.cupons.filter((x) => x.cliente_id === c?.id) })} />
+            {f.cliente && !f.cliente.nasc_dia && (
+              <Campo rotulo="Aniversário" opcional dica="Este cliente ainda não tem aniversário cadastrado. Ex.: 15/03 ou 15/03/1990">
+                <input inputMode="numeric" value={f.nascExistente} onChange={(e) => up({ nascExistente: mascaraNascimento(e.target.value) })} placeholder="DD/MM" maxLength={10} />
+              </Campo>
+            )}
+            {f.cliente?.nasc_dia && <p className="muted mini"><Icone nome="bolo" tam={13} /> Aniversário: {textoNascimento(f.cliente.nasc_dia, f.cliente.nasc_mes)}</p>}
+          </>
+        )}
+        {f.modoCli === 'novo' && <FormNovoCliente novo={f.novo} up={upNovo} usarExistente={(c) => up({ modoCli: 'existente', cliente: c })} />}
+        {f.modoCli === 'sem' && (
+          <Campo rotulo="Nome do cliente" opcional dica="Fica só registrado nesta venda.">
+            <input value={f.nomeAvulso} onChange={(e) => up({ nomeAvulso: e.target.value })} maxLength={80} autoCapitalize="words" />
+          </Campo>
+        )}
+      </Passo>
+
+      <Passo n={4} titulo="Pagamento">
         <Chips colunas={2} opcoes={FORMAS_PAGAMENTO.map((x) => ({ v: x, r: x }))} valor={f.forma} onChange={(v) => up({ forma: v })} />
         {f.forma === 'Crédito parcelado' && (
           <Campo rotulo="Parcelas">
@@ -288,27 +324,15 @@ export function NovaVenda() {
             <input inputMode="decimal" value={f.desconto} onChange={(e) => up({ desconto: e.target.value.replace(/[^\d.,]/g, '') })} placeholder="0,00" />
           </div>
         </Campo>
+        <CampoCupom f={f} up={up} base={base} cbMax={cbMax} cbUsado={cbUsado} cbSobra={cbSobra} />
         <div className="totais">
-          {desconto > 0 && <div><span className="muted">Subtotal</span><span>{dinheiro(subtotal)}</span></div>}
+          {(desconto > 0 || cbUsado > 0) && <div><span className="muted">Subtotal</span><span>{dinheiro(subtotal)}</span></div>}
           {desconto > 0 && <div><span className="muted">Desconto</span><span>− {dinheiro(desconto)}</span></div>}
-          <div className="totais-total"><span>Total</span><strong>{dinheiro(total)}</strong></div>
+          {cbUsado > 0 && <div className="totais-cb"><span>Cashback</span><span>− {dinheiro(cbUsado)}</span></div>}
+          <div className="totais-total"><span>{cbUsado > 0 ? 'Cliente paga' : 'Total'}</span><strong>{dinheiro(total)}</strong></div>
         </div>
-      </Passo>
-
-      <Passo n={4} titulo="Cliente">
-        <p className="muted mini">O cliente quer fazer o cadastro? (com cadastro, ele entra na lista do vendedor e recebe avisos pelo WhatsApp)</p>
-        <Segmentos<ModoCli>
-          opcoes={[{ v: 'novo', r: 'Novo cadastro' }, { v: 'existente', r: 'Já é cliente' }, { v: 'sem', r: 'Sem cadastro' }]}
-          valor={f.modoCli as ModoCli}
-          onChange={(v) => up({ modoCli: v })}
-        />
-        {f.modoCli === 'existente' && <BuscaCliente selecionado={f.cliente} onSelect={(c) => up({ cliente: c })} />}
-        {f.modoCli === 'novo' && <FormNovoCliente novo={f.novo} up={upNovo} usarExistente={(c) => up({ modoCli: 'existente', cliente: c })} />}
-        {f.modoCli === 'sem' && (
-          <Campo rotulo="Nome do cliente" opcional dica="Fica só registrado nesta venda.">
-            <input value={f.nomeAvulso} onChange={(e) => up({ nomeAvulso: e.target.value })} maxLength={80} autoCapitalize="words" />
-          </Campo>
-        )}
+        {cbGanho > 0 && <p className="muted mini"><Icone nome="presente" tam={13} /> Com esta compra o cliente ganha <b>{dinheiro(cbGanho)}</b> de cashback ({config.cashback_pct}%).</p>}
+        {deltaElegivel && <p className="muted mini"><Icone nome="dinheiro" tam={13} /> Venda no {f.forma} sem desconto: conta para o delta do vendedor ({config.delta_pct}%).</p>}
       </Passo>
 
       <Passo n={5} titulo="Ajuste / alfaiataria">
@@ -367,7 +391,8 @@ export function NovaVenda() {
             <li key={i.key}><span>{i.quantidade}× {i.produto_nome}{i.tamanho ? ` (${i.tamanho})` : ''}</span><span>{dinheiro((lerDinheiro(i.valor) || 0) * i.quantidade)}</span></li>
           ))}
           {desconto > 0 && <li><span>Desconto</span><span>− {dinheiro(desconto)}</span></li>}
-          <li className="resumo-total"><span>Total</span><strong>{dinheiro(total)}</strong></li>
+          {cbUsado > 0 && <li><span>Cashback ({f.cupons.map((c) => c.codigo).join(', ')})</span><span>− {dinheiro(cbUsado)}</span></li>}
+          <li className="resumo-total"><span>{cbUsado > 0 ? 'Cliente paga' : 'Total'}</span><strong>{dinheiro(total)}</strong></li>
         </ul>
         {f.ajusteOn && (
           <div className="aviso-suave">
@@ -375,6 +400,8 @@ export function NovaVenda() {
             Pegar no alfaiate: <b>{dataCurta(f.ajuste.data_alfaiate || maxData(hoje, somarDias(f.ajuste.data_cliente, -1)))}</b> · Cliente: <b>{dataCurta(f.ajuste.data_cliente)}</b>
           </div>
         )}
+        {cbSobra > 0 && <p className="aviso-suave mini"><Icone nome="cupom" tam={14} /> Sobram {dinheiro(cbSobra)} de cashback: o cliente recebe um cupom novo com esse valor.</p>}
+        {cbUsado > 0 && <p className="muted mini">Os cupons usados serão cortados e não valem mais.</p>}
         {total === 0 && <p className="erro-txt">Atenção: o total da venda está R$ 0,00.</p>}
       </Folha>
     </div>
@@ -545,6 +572,10 @@ function FormNovoCliente({ novo, up, usarExistente }: { novo: NovoCli; up: (p: P
       <Campo rotulo="WhatsApp" erro={novo.whatsapp && !foneValido(novo.whatsapp) && novo.whatsapp.replace(/\D/g, '').length >= 10 ? 'Número inválido' : null}>
         <input type="tel" inputMode="tel" value={novo.whatsapp} onChange={(e) => up({ whatsapp: mascaraFone(e.target.value) })} placeholder="(11) 98765-4321" autoComplete="off" />
       </Campo>
+      <Campo rotulo="Aniversário" opcional erro={novo.nasc && lerNascimento(novo.nasc) === 'erro' ? 'Data inválida' : null}
+        dica="Dia e mês (ano se quiser). Ex.: 15/03 ou 15/03/1990 — no dia, o sistema lembra de mandar os parabéns">
+        <input inputMode="numeric" value={novo.nasc} onChange={(e) => up({ nasc: mascaraNascimento(e.target.value) })} placeholder="DD/MM" maxLength={10} autoComplete="off" />
+      </Campo>
       {existente && (
         <div className="aviso-suave">
           Este WhatsApp já é de <b>{existente.nome}</b>.{' '}
@@ -565,6 +596,207 @@ function FormNovoCliente({ novo, up, usarExistente }: { novo: NovoCli; up: (p: P
           </Campo>
         </>
       )}
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------- Cupom de cashback no pagamento
+function CampoCupom({ f, up, base, cbMax, cbUsado, cbSobra }: {
+  f: Form; up: (p: Partial<Form>) => void; base: number; cbMax: number; cbUsado: number; cbSobra: number
+}) {
+  const { config, hoje } = useApp()
+  const toast = useToast()
+  const [codigo, setCodigo] = useState('')
+  const [buscando, setBuscando] = useState(false)
+  const [aberto, setAberto] = useState(f.cupons.length > 0)
+  const [extra, setExtra] = useState<{ codigos: string[]; valor: number; cliente_id: string } | null>(null)
+  const cliSel = f.modoCli === 'existente' ? f.cliente : null
+  const saldoCli = cliSel?.cashback || 0
+
+  async function aplicar(cod: string, silencioso = false): Promise<CupomConsulta | null> {
+    const c = cod.toUpperCase().replace(/[^A-Z0-9]/g, '')
+    if (!c) return null
+    if (f.cupons.some((x) => x.codigo === c)) {
+      if (!silencioso) toast('Esse cupom já está na venda', 'info')
+      return null
+    }
+    const r = await rpc<CupomConsulta>('consultar_cupom', { p_codigo: c })
+    if (r.situacao === 'usado') throw new Error(`O cupom ${r.codigo} já foi usado${r.usado_em ? ` em ${dataBR(r.usado_em.slice(0, 10))}` : ''}${r.venda_uso_numero ? ` (venda #${r.venda_uso_numero})` : ''}.`)
+    if (r.situacao === 'cancelado') throw new Error(`O cupom ${r.codigo} foi cancelado.`)
+    if (r.situacao === 'expirado') throw new Error(`O cupom ${r.codigo} venceu em ${dataBR(r.expira_em)}.`)
+    return r
+  }
+
+  async function adicionar() {
+    setBuscando(true)
+    try {
+      const r = await aplicar(codigo)
+      if (!r) return
+      if (cliSel && cliSel.id !== r.cliente_id) throw new Error(`O cupom ${r.codigo} é de ${r.cliente.nome}, não de ${cliSel.nome}.`)
+      if (f.modoCli !== 'existente' || !cliSel) {
+        toast(`Cliente ${r.cliente.nome} selecionado pelo cupom`, 'info')
+      }
+      const novos = [...f.cupons.filter((x) => x.cliente_id === r.cliente_id), { codigo: r.codigo, valor: Number(r.valor), expira_em: r.expira_em, cliente_id: r.cliente_id }]
+      up({ modoCli: 'existente', cliente: cliSel && cliSel.id === r.cliente_id ? cliSel : { ...r.cliente, cashback: r.cliente_cashback.valor }, cupons: novos })
+      setCodigo('')
+      const outros = r.cliente_cashback.codigos.filter((x) => !novos.some((n) => n.codigo === x))
+      const valorOutros = Math.round((r.cliente_cashback.valor - novos.reduce((t, n) => t + n.valor, 0)) * 100) / 100
+      setExtra(outros.length && valorOutros > 0 ? { codigos: outros, valor: valorOutros, cliente_id: r.cliente_id } : null)
+    } catch (e) {
+      toast((e as Error).message, 'erro')
+    } finally {
+      setBuscando(false)
+    }
+  }
+
+  async function usarTodos(codigos: string[]) {
+    setBuscando(true)
+    try {
+      const novos = [...f.cupons]
+      for (const c of codigos) {
+        const r = await aplicar(c, true)
+        if (r && (!cliSel || r.cliente_id === cliSel.id) && !novos.some((n) => n.codigo === r.codigo)) {
+          novos.push({ codigo: r.codigo, valor: Number(r.valor), expira_em: r.expira_em, cliente_id: r.cliente_id })
+        }
+      }
+      up({ cupons: novos })
+      setExtra(null)
+    } catch (e) {
+      toast((e as Error).message, 'erro')
+    } finally {
+      setBuscando(false)
+    }
+  }
+
+  async function usarSaldoDoCliente() {
+    if (!cliSel) return
+    setBuscando(true)
+    try {
+      const d = await rpc<{ cashback: { codigos: string[] } }>('cliente_detalhe', { p_id: cliSel.id })
+      setBuscando(false)
+      await usarTodos(d.cashback.codigos)
+      setAberto(true)
+    } catch (e) {
+      toast((e as Error).message, 'erro')
+      setBuscando(false)
+    }
+  }
+
+  const remover = (cod: string) => up({ cupons: f.cupons.filter((c) => c.codigo !== cod) })
+
+  if (!aberto && !f.cupons.length) {
+    return (
+      <div className="cb-entrada">
+        {saldoCli > 0 && (
+          <div className="aviso-suave cb-aviso">
+            <Icone nome="cupom" tam={16} />
+            <span><b>{cliSel?.nome.split(' ')[0]}</b> tem <b>{dinheiro(saldoCli)}</b> de cashback. Quer usar agora ou continuar juntando?</span>
+            <Botao tam="p" carregando={buscando} onClick={usarSaldoDoCliente}>Usar</Botao>
+          </div>
+        )}
+        <button type="button" className="link" onClick={() => setAberto(true)}><Icone nome="cupom" tam={15} /> Cliente tem cupom de cashback?</button>
+      </div>
+    )
+  }
+
+  return (
+    <div className="cb-box">
+      <Campo rotulo="Cupom de cashback" dica={`O cashback paga até ${limiteCashback(config)} da compra${base > 0 ? ` (nesta: até ${dinheiro(cbMax)})` : ''}`}>
+        <div className="cb-linha">
+          <input value={codigo} onChange={(e) => setCodigo(e.target.value.toUpperCase())} placeholder="Ex.: MW7K2QX" autoCapitalize="characters"
+            autoComplete="off" spellCheck={false} maxLength={20} onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), adicionar())} />
+          <Botao carregando={buscando} disabled={!codigo.trim()} onClick={adicionar}>Aplicar</Botao>
+        </div>
+      </Campo>
+      {f.cupons.map((c) => (
+        <div key={c.codigo} className="cb-cupom">
+          <CodigoCupom codigo={c.codigo} />
+          <span className="muted mini">{c.expira_em ? `vale até ${dataBR(c.expira_em)}` : 'não vence'}{c.expira_em && diffDias(c.expira_em, hoje) <= 7 ? ' ⚠️' : ''}</span>
+          <b>{dinheiro(c.valor)}</b>
+          <button type="button" className="icone-btn" aria-label="Remover cupom" onClick={() => remover(c.codigo)}><Icone nome="fechar" tam={16} /></button>
+        </div>
+      ))}
+      {extra && (
+        <div className="aviso-suave cb-aviso">
+          <span>O cliente tem mais {extra.codigos.length === 1 ? '1 cupom' : `${extra.codigos.length} cupons`} ({dinheiro(extra.valor)}). Juntar nesta compra?</span>
+          <Botao tam="p" carregando={buscando} onClick={() => usarTodos(extra.codigos)}>Juntar</Botao>
+        </div>
+      )}
+      {f.cupons.length > 0 && base > 0 && cbUsado < f.cupons.reduce((t, c) => t + c.valor, 0) && (
+        <p className="aviso-suave mini">
+          Limite de {limiteCashback(config)}: abate {dinheiro(cbUsado)} agora. Os {dinheiro(cbSobra)} restantes viram um cupom novo para a próxima compra.
+        </p>
+      )}
+      {f.cupons.length > 0 && base === 0 && <p className="muted mini">Adicione as peças para calcular o cashback.</p>}
+      {!f.cupons.length && <button type="button" className="link mini" onClick={() => setAberto(false)}>Não vai usar cashback</button>}
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------- Tela de sucesso
+function Sucesso({ r, novaVenda }: { r: Resultado; novaVenda: () => void }) {
+  const { config } = useApp()
+  const [enviados, setEnviados] = useState<Record<string, boolean>>({})
+  const cli = r.cliente
+  const marcar = async (c: Cupom) => {
+    setEnviados((x) => ({ ...x, [c.id]: true }))
+    try { await rpc('marcar_cupom_enviado', { p_id: c.id }) } catch { /* o WhatsApp já abriu */ }
+  }
+  const wa = cli?.whatsapp && !r.cupom ? linkWhatsApp(cli.whatsapp, msgObrigado(cli.nome, r.vendedor_nome)) : null
+  return (
+    <div className="pagina pagina-estreita">
+      <div className="sucesso">
+        <div className="sucesso-ic"><Icone nome="check" tam={38} /></div>
+        <h1>Venda registrada</h1>
+        <p className="muted">#{r.numero} · {dataBR(r.data)} · {r.vendedor_nome}</p>
+        <strong className="valor-g">{dinheiro(r.total)}</strong>
+        {r.cashback_usado > 0 && <p className="muted mini">{dinheiro(r.subtotal - r.desconto)} − {dinheiro(r.cashback_usado)} de cashback</p>}
+        {cli && <p>Cliente: <b>{cli.nome}</b></p>}
+        {r.ajuste_numero && r.dataEntrega && (
+          <div className="aviso-suave">
+            <Icone nome="tesoura" tam={16} /> Ajuste #{r.ajuste_numero} registrado. Entrega ao cliente: <b>{dataCurta(r.dataEntrega)}</b>. O sistema vai avisar quando for dia de pegar no alfaiate.
+          </div>
+        )}
+      </div>
+
+      {r.cupom && cli && (
+        <div className="card cb-sucesso">
+          <span className="stat-rot">Cashback desta compra</span>
+          <div className="cb-sucesso-topo">
+            <strong className="valor-g">{dinheiro(r.cupom.valor)}</strong>
+            <CodigoCupom codigo={r.cupom.codigo} grande />
+          </div>
+          <p className="muted mini">{r.cupom.expira_em ? `Válido até ${dataBR(r.cupom.expira_em)}` : 'Não vence'} · paga até {limiteCashback(config)} da próxima compra</p>
+          {cli.whatsapp ? (
+            <EnviarMensagem fone={cli.whatsapp} tam="g" bloco titulo="Mensagem do cupom"
+              texto={msgCupom(config, { cliente: cli.nome, vendedor: r.vendedor_nome, codigo: r.cupom.codigo, valor: r.cupom.valor, expira: r.cupom.expira_em })}
+              rotulo={enviados[r.cupom.id] ? 'Enviar de novo' : 'Enviar cupom no WhatsApp'} onEnviado={() => marcar(r.cupom!)} />
+          ) : <p className="muted mini">Cliente sem WhatsApp: passe o código pessoalmente.</p>}
+        </div>
+      )}
+      {r.cupom_saldo && cli && (
+        <div className="card cb-sucesso">
+          <span className="stat-rot">Sobra do cashback usado</span>
+          <div className="cb-sucesso-topo">
+            <strong>{dinheiro(r.cupom_saldo.valor)}</strong>
+            <CodigoCupom codigo={r.cupom_saldo.codigo} />
+          </div>
+          {cli.whatsapp && (
+            <EnviarMensagem semPrevia fone={cli.whatsapp} tam="p" titulo="Mensagem do saldo"
+              texto={msgCashbackLembrete(config, { cliente: cli.nome, vendedor: r.vendedor_nome, codigos: [r.cupom_saldo.codigo], valor: r.cupom_saldo.valor, expira: r.cupom_saldo.expira_em })}
+              rotulo={enviados[r.cupom_saldo.id] ? 'Enviado' : 'Enviar saldo'} onEnviado={() => marcar(r.cupom_saldo!)} />
+          )}
+        </div>
+      )}
+      {r.delta_elegivel && (
+        <p className="aviso-suave mini"><Icone nome="dinheiro" tam={14} /> Venda no {r.forma_pagamento} sem desconto: {r.vendedor_nome.split(' ')[0]} pode lançar no Delta com a foto do comprovante e da boleta.</p>
+      )}
+
+      <div className="sucesso-btns">
+        {wa && <LinkWhats href={wa} tam="g" bloco>Enviar agradecimento</LinkWhats>}
+        <Botao variante="primario" tam="g" bloco icone="plus" onClick={novaVenda}>Nova venda</Botao>
+        <Botao tam="g" bloco onClick={() => ir('inicio')}>Ir para o início</Botao>
+      </div>
     </div>
   )
 }

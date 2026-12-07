@@ -137,7 +137,131 @@ create table if not exists app.metas (
 create unique index if not exists metas_uidx
   on app.metas (ano, mes, coalesce(vendedor_id, '00000000-0000-0000-0000-000000000000'::uuid));
 
+-- ---------------------------------------------------------------------
+-- Fidelidade (v2): aniversário, cashback, lembretes pós-venda, delta
+-- ---------------------------------------------------------------------
+alter table app.clientes add column if not exists nasc_dia int;
+alter table app.clientes add column if not exists nasc_mes int;
+alter table app.clientes add column if not exists nasc_ano int;   -- opcional
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'clientes_nasc_chk') then
+    alter table app.clientes add constraint clientes_nasc_chk check (
+      (nasc_dia is null and nasc_mes is null and nasc_ano is null)
+      or (nasc_dia between 1 and 31 and nasc_mes between 1 and 12 and (nasc_ano is null or nasc_ano between 1900 and 2100)));
+  end if;
+end $$;
+create index if not exists clientes_nasc_idx on app.clientes (nasc_mes, nasc_dia);
+
+-- total = subtotal - desconto - cashback_usado (o que o cliente realmente pagou)
+alter table app.vendas add column if not exists cashback_usado numeric(12,2) not null default 0;
+
+-- Configurações da loja (uma linha só). Valores ausentes usam app.cfg_padrao().
+create table if not exists app.config (
+  id             int primary key default 1 check (id = 1),
+  dados          jsonb not null default '{}'::jsonb,
+  atualizado_em  timestamptz not null default now(),
+  atualizado_por uuid references app.usuarios(id) on delete set null
+);
+
+-- Cupons de cashback. Cada cupom vale uma vez só (depois de usado, morre).
+create table if not exists app.cashbacks (
+  id              uuid primary key default gen_random_uuid(),
+  codigo          text not null unique,
+  cliente_id      uuid not null references app.clientes(id) on delete cascade,
+  venda_origem_id uuid references app.vendas(id) on delete set null,
+  origem          text not null default 'venda' check (origem in ('venda','saldo','estorno')),
+  pct             numeric(5,2),
+  base            numeric(12,2),                 -- valor da compra que gerou o cashback
+  valor           numeric(12,2) not null check (valor > 0),
+  status          text not null default 'ativo' check (status in ('ativo','usado','cancelado')),
+  expira_em       date,                          -- null = não vence
+  criado_em       timestamptz not null default now(),
+  enviado_em      timestamptz,                   -- quando o cupom foi enviado no WhatsApp
+  usado_em        timestamptz,
+  venda_uso_id    uuid references app.vendas(id) on delete set null,
+  valor_abatido   numeric(12,2),                 -- quanto deste cupom foi descontado na venda de uso
+  cancelado_em    timestamptz,
+  motivo          text
+);
+create index if not exists cashbacks_cliente_idx on app.cashbacks (cliente_id, status);
+create index if not exists cashbacks_origem_idx on app.cashbacks (venda_origem_id);
+create index if not exists cashbacks_uso_idx on app.cashbacks (venda_uso_id);
+
+-- Lembretes já enviados (ou pulados): pós-venda (por venda) e aniversário (por cliente/ano)
+create table if not exists app.lembretes_feitos (
+  id         uuid primary key default gen_random_uuid(),
+  tipo       text not null check (tipo in ('agradecimento','oferta','chopp','cashback','aniversario')),
+  venda_id   uuid references app.vendas(id) on delete cascade,
+  cliente_id uuid references app.clientes(id) on delete cascade,
+  ano        int,
+  acao       text not null check (acao in ('enviado','pulado')),
+  feito_em   timestamptz not null default now(),
+  feito_por  uuid references app.usuarios(id) on delete set null
+);
+create unique index if not exists lembretes_venda_uidx on app.lembretes_feitos (tipo, venda_id) where venda_id is not null;
+create unique index if not exists lembretes_aniv_uidx on app.lembretes_feitos (cliente_id, ano) where tipo = 'aniversario';
+
+-- Delta: % do vendedor sobre vendas no Pix sem desconto
+create table if not exists app.delta_solicitacoes (
+  id               uuid primary key default gen_random_uuid(),
+  numero           bigint generated always as identity unique,
+  vendedor_id      uuid not null references app.usuarios(id),
+  status           text not null default 'pendente' check (status in ('pendente','pago','recusado','cancelado')),
+  valor_solicitado numeric(12,2) not null default 0,
+  valor_pago       numeric(12,2),
+  qtd              int not null default 0,
+  periodo_de       date,
+  periodo_ate      date,
+  obs_vendedor     text,
+  obs_admin        text,
+  criado_em        timestamptz not null default now(),
+  decidido_em      timestamptz,
+  decidido_por     uuid references app.usuarios(id) on delete set null
+);
+create index if not exists delta_sol_vend_idx on app.delta_solicitacoes (vendedor_id, status);
+
+create table if not exists app.delta_lancamentos (
+  id                uuid primary key default gen_random_uuid(),
+  numero            bigint generated always as identity unique,
+  vendedor_id       uuid not null references app.usuarios(id),
+  venda_id          uuid references app.vendas(id) on delete set null,
+  data_venda        date not null,
+  cliente_nome      text,
+  valor_venda       numeric(12,2) not null check (valor_venda > 0),
+  pct               numeric(5,2) not null,
+  valor_delta       numeric(12,2) not null,
+  obs               text,
+  status            text not null default 'acumulando' check (status in ('acumulando','solicitado','pago','recusado')),
+  solicitacao_id    uuid references app.delta_solicitacoes(id) on delete set null,
+  motivo_recusa     text,
+  fotos_apagadas_em timestamptz,
+  criado_em         timestamptz not null default now(),
+  criado_por        uuid references app.usuarios(id) on delete set null
+);
+create index if not exists delta_lanc_vend_idx on app.delta_lancamentos (vendedor_id, status);
+create index if not exists delta_lanc_sol_idx on app.delta_lancamentos (solicitacao_id);
+create unique index if not exists delta_lanc_venda_uidx on app.delta_lancamentos (venda_id)
+  where venda_id is not null and status <> 'recusado';
+
+create table if not exists app.delta_arquivos (
+  id            uuid primary key default gen_random_uuid(),
+  lancamento_id uuid not null references app.delta_lancamentos(id) on delete cascade,
+  tipo          text not null check (tipo in ('comprovante','boleta')),
+  mime          text not null,
+  nome          text,
+  tamanho       int not null,
+  dados         bytea not null,
+  criado_em     timestamptz not null default now(),
+  unique (lancamento_id, tipo)
+);
+
 -- Defesa extra: RLS ligado e sem políticas = nenhum acesso direto às tabelas.
+alter table app.config             enable row level security;
+alter table app.cashbacks          enable row level security;
+alter table app.lembretes_feitos   enable row level security;
+alter table app.delta_solicitacoes enable row level security;
+alter table app.delta_lancamentos  enable row level security;
+alter table app.delta_arquivos     enable row level security;
 alter table app.usuarios    enable row level security;
 alter table app.sessoes     enable row level security;
 alter table app.produtos    enable row level security;
@@ -221,7 +345,118 @@ language sql stable as $$
   select case when c.id is null then null else jsonb_build_object(
     'id', c.id, 'nome', c.nome, 'whatsapp', c.whatsapp, 'vendedor_id', c.vendedor_id,
     'tam_camisa', c.tam_camisa, 'tam_calca', c.tam_calca, 'tam_paleto', c.tam_paleto,
-    'observacoes', c.observacoes, 'criado_em', c.criado_em) end
+    'observacoes', c.observacoes, 'criado_em', c.criado_em,
+    'nasc_dia', c.nasc_dia, 'nasc_mes', c.nasc_mes, 'nasc_ano', c.nasc_ano) end
+$$;
+
+-- Configurações padrão da loja (o administrador pode mudar em Configurações).
+create or replace function app.cfg_padrao() returns jsonb
+language sql immutable as $$
+  select jsonb_build_object(
+    'cashback_ativo', true,
+    'cashback_pct', 10,                 -- % da compra que volta como cashback
+    'cashback_min_pago_pct', 63,        -- na próxima compra o cliente paga no mínimo 63% (cashback cobre até 37%)
+    'cashback_validade_dias', 90,       -- 0 = não vence
+    'delta_pct', 3,                     -- % do vendedor nas vendas elegíveis
+    'delta_formas', jsonb_build_array('Pix'),
+    'delta_fotos_dias', 60,             -- fotos de deltas pagos são apagadas depois de N dias
+    'lembretes', jsonb_build_object(
+      'agradecimento', jsonb_build_object('ativo', true, 'dias', 4),
+      'oferta',        jsonb_build_object('ativo', true, 'dias', 15),
+      'chopp',         jsonb_build_object('ativo', true, 'dias', 30),
+      'cashback',      jsonb_build_object('ativo', true, 'dias', 45)),
+    'lembretes_atraso_max', 10,         -- lembrete não enviado continua na lista por até N dias
+    'aniversario_antecedencia', 7,
+    'mensagens', '{}'::jsonb)
+$$;
+
+create or replace function app.cfg() returns jsonb
+language sql stable as $$
+  select p || s || jsonb_build_object('lembretes', (p->'lembretes') || coalesce(s->'lembretes', '{}'::jsonb))
+  from (select app.cfg_padrao() as p,
+               coalesce((select dados from app.config where id = 1), '{}'::jsonb) as s) x
+$$;
+
+-- Aniversário: lê {nasc_dia, nasc_mes, nasc_ano} (ano opcional) e valida.
+create or replace function app.ler_nascimento(c jsonb, out dia int, out mes int, out ano int)
+language plpgsql as $$
+declare d date;
+begin
+  begin
+    dia := nullif(c->>'nasc_dia', '')::int;
+    mes := nullif(c->>'nasc_mes', '')::int;
+    ano := nullif(c->>'nasc_ano', '')::int;
+  exception when others then
+    raise exception 'Data de aniversário inválida';
+  end;
+  if dia is null and mes is null then ano := null; return; end if;
+  if dia is null or mes is null then raise exception 'Data de aniversário incompleta: informe dia e mês'; end if;
+  begin
+    d := make_date(coalesce(ano, 2000), mes, dia);
+  exception when others then
+    raise exception 'Data de aniversário inválida';
+  end;
+  if ano is not null and (ano < 1900 or d > app.hoje()) then raise exception 'Ano de nascimento inválido'; end if;
+end $$;
+
+-- Data do aniversário num ano (29/02 vira 28/02 em ano não bissexto).
+create or replace function app.aniv_data(p_dia int, p_mes int, p_ano int) returns date
+language sql immutable as $$
+  select make_date(p_ano, p_mes,
+    case when p_mes = 2 and p_dia = 29 and not (p_ano % 4 = 0 and (p_ano % 100 <> 0 or p_ano % 400 = 0)) then 28 else p_dia end)
+$$;
+
+-- Cupom: normaliza o que foi digitado ("mw-7kq 3p" -> "MW7KQ3P").
+create or replace function app.norm_cupom(t text) returns text
+language sql immutable as $$
+  select upper(regexp_replace(coalesce(t, ''), '[^A-Za-z0-9]', '', 'g'))
+$$;
+
+create or replace function app.gerar_codigo_cupom() returns text
+language plpgsql volatile as $$
+declare alfa text := 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; c text; b bytea; i int;
+begin
+  loop
+    b := extensions.gen_random_bytes(5);
+    c := 'MW';
+    for i in 0..4 loop
+      c := c || substr(alfa, (get_byte(b, i) % 32) + 1, 1);
+    end loop;
+    exit when not exists (select 1 from app.cashbacks where codigo = c);
+  end loop;
+  return c;
+end $$;
+
+create or replace function app.cupom_valido(cb app.cashbacks) returns boolean
+language sql stable as $$
+  select cb.status = 'ativo' and (cb.expira_em is null or cb.expira_em >= app.hoje())
+$$;
+
+create or replace function app.cupom_json(cb app.cashbacks) returns jsonb
+language sql stable as $$
+  select jsonb_build_object(
+    'id', cb.id, 'codigo', cb.codigo, 'cliente_id', cb.cliente_id, 'valor', cb.valor, 'origem', cb.origem,
+    'pct', cb.pct, 'base', cb.base, 'status', cb.status,
+    'situacao', case when cb.status = 'ativo' and cb.expira_em < app.hoje() then 'expirado' else cb.status end,
+    'expira_em', cb.expira_em, 'criado_em', cb.criado_em, 'enviado_em', cb.enviado_em, 'usado_em', cb.usado_em,
+    'valor_abatido', cb.valor_abatido, 'cancelado_em', cb.cancelado_em, 'motivo', cb.motivo,
+    'venda_origem_id', cb.venda_origem_id,
+    'venda_origem_numero', (select v.numero from app.vendas v where v.id = cb.venda_origem_id),
+    'venda_origem_data', (select v.data from app.vendas v where v.id = cb.venda_origem_id),
+    'venda_uso_id', cb.venda_uso_id,
+    'venda_uso_numero', (select v.numero from app.vendas v where v.id = cb.venda_uso_id))
+$$;
+
+-- Resumo do cashback disponível de um cliente.
+create or replace function app.cashback_cliente(p_cliente uuid) returns jsonb
+language sql stable as $$
+  select jsonb_build_object(
+    'valor', coalesce(sum(cb.valor), 0),
+    'qtd', count(*),
+    'codigos', coalesce(jsonb_agg(cb.codigo order by cb.expira_em nulls last, cb.criado_em), '[]'::jsonb),
+    'expira_em', min(cb.expira_em))
+  from app.cashbacks cb
+  where cb.cliente_id = p_cliente and cb.status = 'ativo' and (cb.expira_em is null or cb.expira_em >= app.hoje())
 $$;
 
 -- O usuário pode ver este cliente? (admin vê todos; vendedor vê os seus)
@@ -235,18 +470,28 @@ $$;
 -- Cria cliente a partir de {nome, whatsapp, ...}; se o WhatsApp já existe, devolve o existente.
 create or replace function app.obter_ou_criar_cliente(c jsonb, p_vendedor uuid) returns app.clientes
 language plpgsql as $$
-declare r app.clientes; v_nome text; v_fone text;
+declare r app.clientes; v_nome text; v_fone text; n record;
 begin
   v_nome := nullif(trim(c->>'nome'), '');
   if v_nome is null then raise exception 'Informe o nome do cliente'; end if;
   v_fone := app.fone(c->>'whatsapp');
   if v_fone is null then raise exception 'Informe o WhatsApp do cliente'; end if;
+  select * into n from app.ler_nascimento(c);
   select * into r from app.clientes where whatsapp = v_fone;
-  if found then return r; end if;
-  insert into app.clientes (nome, whatsapp, vendedor_id, tam_camisa, tam_calca, tam_paleto, observacoes)
+  if found then
+    -- cliente já existia: completa o aniversário se ainda não tinha
+    if r.nasc_dia is null and n.dia is not null then
+      update app.clientes set nasc_dia = n.dia, nasc_mes = n.mes, nasc_ano = n.ano, atualizado_em = now()
+       where id = r.id returning * into r;
+    end if;
+    return r;
+  end if;
+  insert into app.clientes (nome, whatsapp, vendedor_id, tam_camisa, tam_calca, tam_paleto, observacoes,
+                            nasc_dia, nasc_mes, nasc_ano)
   values (v_nome, v_fone, p_vendedor,
           nullif(trim(c->>'tam_camisa'), ''), nullif(trim(c->>'tam_calca'), ''),
-          nullif(trim(c->>'tam_paleto'), ''), nullif(trim(c->>'observacoes'), ''))
+          nullif(trim(c->>'tam_paleto'), ''), nullif(trim(c->>'observacoes'), ''),
+          n.dia, n.mes, n.ano)
   returning * into r;
   return r;
 end $$;
@@ -368,7 +613,8 @@ begin
                    from app.usuarios where vende),
     'produtos', (select coalesce(jsonb_agg(jsonb_build_object('id', id, 'nome', nome, 'categoria', categoria,
                    'ajustavel', ajustavel, 'ativo', ativo, 'ordem', ordem) order by ordem, nome), '[]'::jsonb)
-                 from app.produtos)
+                 from app.produtos),
+    'config', app.cfg()
   );
 end $$;
 
@@ -376,11 +622,14 @@ end $$;
 create or replace function public.registrar_venda(p_token text, p_venda jsonb) returns jsonb
 language plpgsql security definer set search_path = app, public, extensions, pg_temp as $$
 declare
-  u app.usuarios; v_vend app.usuarios; v_cli app.clientes;
-  v_cli_nome text; v_data date; v_item jsonb; v_sub numeric := 0; v_desc numeric; v_total numeric;
+  u app.usuarios; v_vend app.usuarios; v_cli app.clientes; cfg jsonb := app.cfg();
+  v_cli_nome text; v_data date; v_item jsonb; v_sub numeric := 0; v_desc numeric; v_base numeric; v_total numeric;
   v_id uuid; v_num bigint; v_aj jsonb; v_aj_id uuid; v_aj_num bigint; c jsonb;
   v_prod_id uuid; v_prod_nome text; v_qtd int; v_val numeric; v_ord int := 0; v_forma text; v_parc int;
   a record;
+  v_codigos text[]; v_cod text; cb app.cashbacks; v_cb_disp numeric := 0; v_cb_max numeric := 0; v_cb numeric := 0;
+  v_rest numeric; v_abate numeric; v_exp date; v_exp_nulo boolean := false;
+  v_saldo app.cashbacks; v_novo app.cashbacks; v_pct numeric; v_valor_cb numeric; v_validade int;
 begin
   u := app.exigir_admin(p_token);
 
@@ -404,7 +653,7 @@ begin
 
   v_desc := round(coalesce(nullif(p_venda->>'desconto', '')::numeric, 0), 2);
   if v_desc < 0 or v_desc > v_sub then raise exception 'Desconto inválido'; end if;
-  v_total := v_sub - v_desc;
+  v_base := v_sub - v_desc;
 
   v_forma := nullif(trim(p_venda->>'forma_pagamento'), '');
   if v_forma is null then raise exception 'Selecione a forma de pagamento'; end if;
@@ -417,6 +666,12 @@ begin
     if nullif(c->>'id', '') is not null then
       select * into v_cli from app.clientes where id = (c->>'id')::uuid;
       if not found then raise exception 'Cliente não encontrado'; end if;
+      -- completa o aniversário informado na venda, se o cliente ainda não tinha
+      select * into a from app.ler_nascimento(c);
+      if v_cli.nasc_dia is null and a.dia is not null then
+        update app.clientes set nasc_dia = a.dia, nasc_mes = a.mes, nasc_ano = a.ano, atualizado_em = now()
+         where id = v_cli.id returning * into v_cli;
+      end if;
     elsif coalesce((c->>'cadastrar')::boolean, false) then
       v_cli := app.obter_ou_criar_cliente(c, v_vend.id);
     else
@@ -425,15 +680,43 @@ begin
   end if;
   if v_cli.id is not null then v_cli_nome := v_cli.nome; end if;
 
+  -- Cupons de cashback usados nesta compra
+  v_codigos := coalesce(array(
+    select distinct app.norm_cupom(x)
+      from jsonb_array_elements_text(case when jsonb_typeof(p_venda->'cupons') = 'array' then p_venda->'cupons' else '[]'::jsonb end) x
+     where app.norm_cupom(x) <> ''), '{}');
+  if cardinality(v_codigos) > 0 then
+    if v_cli.id is null then raise exception 'Para usar o cashback, selecione o cliente dono do cupom'; end if;
+    foreach v_cod in array v_codigos loop
+      select * into cb from app.cashbacks where codigo = v_cod for update;
+      if not found then raise exception 'Cupom % não encontrado. Confira o código.', v_cod; end if;
+      if cb.cliente_id <> v_cli.id then
+        raise exception 'O cupom % é de outro cliente (%).', v_cod, (select nome from app.clientes where id = cb.cliente_id);
+      end if;
+      if cb.status = 'usado' then
+        raise exception 'O cupom % já foi usado em %.', v_cod, to_char(cb.usado_em at time zone 'America/Sao_Paulo', 'DD/MM/YYYY');
+      end if;
+      if cb.status = 'cancelado' then raise exception 'O cupom % foi cancelado.', v_cod; end if;
+      if cb.expira_em < app.hoje() then raise exception 'O cupom % venceu em %.', v_cod, to_char(cb.expira_em, 'DD/MM/YYYY'); end if;
+      v_cb_disp := v_cb_disp + cb.valor;
+      if cb.expira_em is null then v_exp_nulo := true; else v_exp := greatest(coalesce(v_exp, cb.expira_em), cb.expira_em); end if;
+    end loop;
+    -- o cliente paga no mínimo X% da compra; o cashback cobre só o resto
+    v_cb_max := round(floor(v_base * (100 - (cfg->>'cashback_min_pago_pct')::numeric)) / 100, 2);
+    v_cb := least(v_cb_disp, v_cb_max);
+    if v_cb <= 0 then raise exception 'O valor da compra é baixo demais para usar o cashback'; end if;
+  end if;
+  v_total := v_base - v_cb;
+
   v_aj := p_venda->'ajuste';
   if v_aj is not null and jsonb_typeof(v_aj) <> 'object' then v_aj := null; end if;
   if v_aj is not null and v_cli.id is null then
     raise exception 'Para registrar ajuste, cadastre o cliente com WhatsApp';
   end if;
 
-  insert into app.vendas (data, vendedor_id, cliente_id, cliente_nome, subtotal, desconto, total,
+  insert into app.vendas (data, vendedor_id, cliente_id, cliente_nome, subtotal, desconto, cashback_usado, total,
                           forma_pagamento, parcelas, observacoes, criado_por)
-  values (v_data, v_vend.id, v_cli.id, v_cli_nome, v_sub, v_desc, v_total,
+  values (v_data, v_vend.id, v_cli.id, v_cli_nome, v_sub, v_desc, v_cb, v_total,
           v_forma, v_parc, nullif(trim(p_venda->>'observacoes'), ''), u.id)
   returning id, numero into v_id, v_num;
 
@@ -450,6 +733,35 @@ begin
             coalesce(nullif(v_item->>'quantidade', '')::int, 1), round((v_item->>'valor_unit')::numeric, 2), v_ord);
   end loop;
 
+  -- Baixa dos cupons usados (cada cupom só vale uma vez). Sobra vira um cupom novo.
+  if v_cb > 0 then
+    v_rest := v_cb;
+    for cb in select * from app.cashbacks where codigo = any (v_codigos) order by expira_em nulls last, criado_em loop
+      v_abate := least(cb.valor, v_rest);
+      v_rest := v_rest - v_abate;
+      update app.cashbacks set status = 'usado', usado_em = now(), venda_uso_id = v_id, valor_abatido = v_abate
+       where id = cb.id;
+    end loop;
+    if v_cb_disp - v_cb > 0 then
+      insert into app.cashbacks (codigo, cliente_id, venda_origem_id, origem, valor, expira_em)
+      values (app.gerar_codigo_cupom(), v_cli.id, v_id, 'saldo', v_cb_disp - v_cb, case when v_exp_nulo then null else v_exp end)
+      returning * into v_saldo;
+    end if;
+  end if;
+
+  -- Cashback desta compra (sobre o valor pago)
+  if v_cli.id is not null and coalesce((cfg->>'cashback_ativo')::boolean, true) and v_total > 0 then
+    v_pct := coalesce((cfg->>'cashback_pct')::numeric, 0);
+    v_valor_cb := round(v_total * v_pct / 100, 2);
+    v_validade := coalesce((cfg->>'cashback_validade_dias')::int, 0);
+    if v_valor_cb >= 0.01 then
+      insert into app.cashbacks (codigo, cliente_id, venda_origem_id, origem, pct, base, valor, expira_em)
+      values (app.gerar_codigo_cupom(), v_cli.id, v_id, 'venda', v_pct, v_total, v_valor_cb,
+              case when v_validade > 0 then v_data + v_validade end)
+      returning * into v_novo;
+    end if;
+  end if;
+
   if v_aj is not null then
     select * into a from app.validar_ajuste(v_aj);
     insert into app.ajustes (venda_id, cliente_id, vendedor_id, peca, servicos, descricao,
@@ -461,26 +773,72 @@ begin
   end if;
 
   return jsonb_build_object('id', v_id, 'numero', v_num, 'data', v_data, 'total', v_total,
-    'vendedor_nome', v_vend.nome, 'ajuste_id', v_aj_id, 'ajuste_numero', v_aj_num,
-    'cliente', app.cliente_json(v_cli));
+    'subtotal', v_sub, 'desconto', v_desc, 'cashback_usado', v_cb, 'forma_pagamento', v_forma,
+    'vendedor_id', v_vend.id, 'vendedor_nome', v_vend.nome, 'ajuste_id', v_aj_id, 'ajuste_numero', v_aj_num,
+    'cliente', app.cliente_json(v_cli),
+    'cupom', case when v_novo.id is null then null else app.cupom_json(v_novo) end,
+    'cupom_saldo', case when v_saldo.id is null then null else app.cupom_json(v_saldo) end,
+    'delta_elegivel', v_forma in (select jsonb_array_elements_text(cfg->'delta_formas')) and v_desc = 0 and v_cb = 0);
 end $$;
 
 create or replace function public.cancelar_venda(p_token text, p_id uuid, p_motivo text) returns jsonb
 language plpgsql security definer set search_path = app, public, extensions, pg_temp as $$
-declare u app.usuarios;
+declare u app.usuarios; v app.vendas; v_avisos text[] := '{}'; v_saldo_usado int; r record;
 begin
   u := app.exigir_admin(p_token);
   update app.vendas set cancelada = true, cancelada_em = now(), motivo_cancelamento = nullif(trim(p_motivo), '')
-   where id = p_id and not cancelada;
+   where id = p_id and not cancelada returning * into v;
   if not found then raise exception 'Venda não encontrada ou já cancelada'; end if;
   update app.ajustes set status = 'cancelado'
    where venda_id = p_id and status in ('aguardando', 'alfaiate', 'pronto');
-  return jsonb_build_object('ok', true);
+
+  -- Cashback gerado por esta venda deixa de valer
+  if exists (select 1 from app.cashbacks where venda_origem_id = p_id and origem = 'venda' and status = 'usado') then
+    v_avisos := v_avisos || 'O cashback gerado por esta venda já tinha sido usado pelo cliente.'::text;
+  end if;
+  select count(*) into v_saldo_usado from app.cashbacks where venda_origem_id = p_id and origem = 'saldo' and status = 'usado';
+  update app.cashbacks set status = 'cancelado', cancelado_em = now(), motivo = 'Venda #' || v.numero || ' cancelada'
+   where venda_origem_id = p_id and status = 'ativo';
+
+  -- Cupons usados nesta venda voltam para o cliente
+  if exists (select 1 from app.cashbacks where venda_uso_id = p_id) then
+    if v_saldo_usado = 0 then
+      update app.cashbacks set status = 'ativo', usado_em = null, venda_uso_id = null, valor_abatido = null
+       where venda_uso_id = p_id;
+    else
+      -- a sobra já foi usada: devolve só o que foi abatido nesta venda, num cupom novo
+      insert into app.cashbacks (codigo, cliente_id, origem, valor, expira_em, motivo)
+      select app.gerar_codigo_cupom(), cliente_id, 'estorno', sum(valor_abatido),
+             case when bool_or(expira_em is null) then null else max(expira_em) end,
+             'Estorno da venda #' || v.numero
+        from app.cashbacks where venda_uso_id = p_id
+       group by cliente_id having sum(valor_abatido) > 0;
+    end if;
+    v_avisos := v_avisos || 'O cashback usado nesta venda voltou para o cliente.'::text;
+  end if;
+
+  -- Delta desta venda sai do saldo do vendedor
+  for r in select * from app.delta_lancamentos where venda_id = p_id and status in ('acumulando', 'solicitado') loop
+    update app.delta_lancamentos set status = 'recusado', motivo_recusa = 'Venda cancelada' where id = r.id;
+    if r.solicitacao_id is not null then
+      update app.delta_solicitacoes s
+         set valor_solicitado = (select coalesce(sum(l.valor_delta), 0) from app.delta_lancamentos l where l.solicitacao_id = s.id and l.status = 'solicitado'),
+             qtd = (select count(*) from app.delta_lancamentos l where l.solicitacao_id = s.id and l.status = 'solicitado')
+       where s.id = r.solicitacao_id and s.status = 'pendente';
+    end if;
+    v_avisos := v_avisos || 'O delta desta venda foi retirado do saldo do vendedor.'::text;
+  end loop;
+  if exists (select 1 from app.delta_lancamentos where venda_id = p_id and status = 'pago') then
+    v_avisos := v_avisos || 'Atenção: o delta desta venda já tinha sido pago ao vendedor.'::text;
+  end if;
+
+  return jsonb_build_object('ok', true, 'avisos', to_jsonb(v_avisos));
 end $$;
 
 create or replace function public.listar_vendas(p_token text, p_filtros jsonb) returns jsonb
 language plpgsql security definer set search_path = app, public, extensions, pg_temp as $$
 declare u app.usuarios; v_de date; v_ate date; v_vend uuid; v_busca text; v_fone text; v_cli uuid;
+        v_formas text[] := array(select jsonb_array_elements_text(app.cfg()->'delta_formas'));
 begin
   u := app.usuario_da_sessao(p_token);
   p_filtros := coalesce(p_filtros, '{}'::jsonb);
@@ -499,7 +857,13 @@ begin
            (select coalesce(jsonb_agg(jsonb_build_object('produto_nome', i.produto_nome, 'tamanho', i.tamanho,
                      'quantidade', i.quantidade, 'valor_unit', i.valor_unit) order by i.ordem), '[]'::jsonb)
               from app.venda_itens i where i.venda_id = v.id) as itens,
-           (select count(*) from app.ajustes a where a.venda_id = v.id and a.status <> 'cancelado') as ajustes
+           (select count(*) from app.ajustes a where a.venda_id = v.id and a.status <> 'cancelado') as ajustes,
+           v.cashback_usado,
+           (select coalesce(jsonb_agg(jsonb_build_object('codigo', cb.codigo, 'valor', cb.valor, 'abatido', cb.valor_abatido)
+                     order by cb.codigo), '[]'::jsonb) from app.cashbacks cb where cb.venda_uso_id = v.id) as cupons_usados,
+           (select coalesce(jsonb_agg(app.cupom_json(cb) order by cb.origem desc), '[]'::jsonb)
+              from app.cashbacks cb where cb.venda_origem_id = v.id) as cupons_gerados,
+           (v.forma_pagamento = any (v_formas) and v.desconto = 0 and v.cashback_usado = 0) as delta_elegivel
     from app.vendas v
     join app.usuarios uv on uv.id = v.vendedor_id
     left join app.clientes c on c.id = v.cliente_id
@@ -529,6 +893,9 @@ begin
   return (select coalesce(jsonb_agg(x order by x.ultima_compra desc nulls last, x.nome), '[]'::jsonb) from (
     select c.id, c.nome, c.whatsapp, c.vendedor_id, uv.nome as vendedor_nome,
            c.tam_camisa, c.tam_calca, c.tam_paleto, c.observacoes, c.criado_em,
+           c.nasc_dia, c.nasc_mes, c.nasc_ano,
+           (select coalesce(sum(cb.valor), 0) from app.cashbacks cb
+             where cb.cliente_id = c.id and cb.status = 'ativo' and (cb.expira_em is null or cb.expira_em >= app.hoje())) as cashback,
            s.qtd_compras, s.total_compras, s.ultima_compra,
            (select count(*) from app.ajustes a where a.cliente_id = c.id and a.status in ('aguardando','alfaiate','pronto')) as ajustes_abertos
     from app.clientes c
@@ -559,15 +926,21 @@ begin
   return jsonb_build_object(
     'cliente', app.cliente_json(c) || jsonb_build_object('vendedor_nome', v_vend_nome),
     'vendas', public.listar_vendas(p_token, jsonb_build_object('de', '2000-01-01', 'ate', app.hoje(), 'cliente_id', p_id)),
-    'ajustes', app.ajustes_json(u.papel = 'admin', u.id, null, p_id, 200)
+    'ajustes', app.ajustes_json(u.papel = 'admin', u.id, null, p_id, 200),
+    'cashback', app.cashback_cliente(p_id) || jsonb_build_object(
+       'recebido', (select coalesce(sum(cb.valor), 0) from app.cashbacks cb where cb.cliente_id = p_id and cb.origem = 'venda' and cb.status <> 'cancelado'),
+       'usado', (select coalesce(sum(cb.valor_abatido), 0) from app.cashbacks cb where cb.cliente_id = p_id and cb.status = 'usado'),
+       'cupons', (select coalesce(jsonb_agg(app.cupom_json(cb) order by cb.criado_em desc), '[]'::jsonb)
+                    from app.cashbacks cb where cb.cliente_id = p_id))
   );
 end $$;
 
 create or replace function public.salvar_cliente(p_token text, p_cliente jsonb) returns jsonb
 language plpgsql security definer set search_path = app, public, extensions, pg_temp as $$
-declare u app.usuarios; r app.clientes; v_id uuid; v_nome text; v_fone text; v_outro text; v_vend uuid;
+declare u app.usuarios; r app.clientes; v_id uuid; v_nome text; v_fone text; v_outro text; v_vend uuid; n record;
 begin
   u := app.exigir_admin(p_token);
+  select * into n from app.ler_nascimento(p_cliente);
   v_id := nullif(p_cliente->>'id', '')::uuid;
   v_nome := nullif(trim(p_cliente->>'nome'), '');
   if v_nome is null then raise exception 'Informe o nome do cliente'; end if;
@@ -581,14 +954,17 @@ begin
   if found then raise exception 'Já existe um cliente com esse WhatsApp: %', v_outro; end if;
 
   if v_id is null then
-    insert into app.clientes (nome, whatsapp, vendedor_id, tam_camisa, tam_calca, tam_paleto, observacoes)
+    insert into app.clientes (nome, whatsapp, vendedor_id, tam_camisa, tam_calca, tam_paleto, observacoes,
+                              nasc_dia, nasc_mes, nasc_ano)
     values (v_nome, v_fone, v_vend, nullif(trim(p_cliente->>'tam_camisa'), ''), nullif(trim(p_cliente->>'tam_calca'), ''),
-            nullif(trim(p_cliente->>'tam_paleto'), ''), nullif(trim(p_cliente->>'observacoes'), ''))
+            nullif(trim(p_cliente->>'tam_paleto'), ''), nullif(trim(p_cliente->>'observacoes'), ''),
+            n.dia, n.mes, n.ano)
     returning * into r;
   else
     update app.clientes set nome = v_nome, whatsapp = v_fone, vendedor_id = v_vend,
       tam_camisa = nullif(trim(p_cliente->>'tam_camisa'), ''), tam_calca = nullif(trim(p_cliente->>'tam_calca'), ''),
       tam_paleto = nullif(trim(p_cliente->>'tam_paleto'), ''), observacoes = nullif(trim(p_cliente->>'observacoes'), ''),
+      nasc_dia = n.dia, nasc_mes = n.mes, nasc_ano = n.ano,
       atualizado_em = now()
     where id = v_id returning * into r;
     if not found then raise exception 'Cliente não encontrado'; end if;
@@ -899,6 +1275,633 @@ begin
   return jsonb_build_object('id', v_id);
 end $$;
 
+-- =====================================================================
+-- FIDELIDADE (v2)
+-- =====================================================================
+
+-- CONFIGURAÇÕES -------------------------------------------------------
+create or replace function public.obter_config(p_token text) returns jsonb
+language plpgsql security definer set search_path = app, public, extensions, pg_temp as $$
+declare u app.usuarios;
+begin
+  u := app.usuario_da_sessao(p_token);
+  return app.cfg();
+end $$;
+
+create or replace function app.cfg_num(p jsonb, k text, v_min numeric, v_max numeric, rotulo text) returns numeric
+language plpgsql as $$
+declare n numeric;
+begin
+  begin
+    n := (p->>k)::numeric;
+  exception when others then
+    raise exception '% inválido', rotulo;
+  end;
+  if n is null or n < v_min or n > v_max then
+    raise exception '% precisa estar entre % e %', rotulo, v_min, v_max;
+  end if;
+  return n;
+end $$;
+
+create or replace function public.salvar_config(p_token text, p_cfg jsonb) returns jsonb
+language plpgsql security definer set search_path = app, public, extensions, pg_temp as $$
+declare u app.usuarios; d jsonb; t text; l jsonb := '{}'::jsonb; m jsonb := '{}'::jsonb; k text; txt text;
+        v_formas jsonb;
+begin
+  u := app.exigir_admin(p_token);
+  p_cfg := app.cfg() || coalesce(p_cfg, '{}'::jsonb);
+
+  v_formas := coalesce((select jsonb_agg(distinct trim(x)) from jsonb_array_elements_text(
+      case when jsonb_typeof(p_cfg->'delta_formas') = 'array' then p_cfg->'delta_formas' else '[]'::jsonb end) x
+      where trim(x) <> ''), '[]'::jsonb);
+  if jsonb_array_length(v_formas) = 0 then raise exception 'Escolha pelo menos uma forma de pagamento para o delta'; end if;
+
+  foreach t in array array['agradecimento','oferta','chopp','cashback'] loop
+    l := l || jsonb_build_object(t, jsonb_build_object(
+      'ativo', coalesce((p_cfg->'lembretes'->t->>'ativo')::boolean, true),
+      'dias', app.cfg_num(p_cfg->'lembretes'->t, 'dias', 1, 365, 'Dias do lembrete')::int));
+  end loop;
+
+  if jsonb_typeof(p_cfg->'mensagens') = 'object' then
+    for k, txt in select key, value from jsonb_each_text(p_cfg->'mensagens') loop
+      if k not in ('cupom','agradecimento','oferta','chopp','cashback','aniversario','aniversario_atrasado') then continue; end if;
+      txt := trim(coalesce(txt, ''));
+      if txt = '' then continue; end if;
+      if length(txt) > 2000 then raise exception 'Mensagem muito longa (máximo 2000 caracteres)'; end if;
+      m := m || jsonb_build_object(k, txt);
+    end loop;
+  end if;
+
+  d := jsonb_build_object(
+    'cashback_ativo', coalesce((p_cfg->>'cashback_ativo')::boolean, true),
+    'cashback_pct', app.cfg_num(p_cfg, 'cashback_pct', 0, 100, 'Percentual de cashback'),
+    'cashback_min_pago_pct', app.cfg_num(p_cfg, 'cashback_min_pago_pct', 0, 100, 'Pagamento mínimo'),
+    'cashback_validade_dias', app.cfg_num(p_cfg, 'cashback_validade_dias', 0, 3650, 'Validade do cashback')::int,
+    'delta_pct', app.cfg_num(p_cfg, 'delta_pct', 0, 100, 'Percentual do delta'),
+    'delta_formas', v_formas,
+    'delta_fotos_dias', app.cfg_num(p_cfg, 'delta_fotos_dias', 0, 3650, 'Prazo das fotos')::int,
+    'lembretes', l,
+    'lembretes_atraso_max', app.cfg_num(p_cfg, 'lembretes_atraso_max', 1, 60, 'Prazo dos lembretes atrasados')::int,
+    'aniversario_antecedencia', app.cfg_num(p_cfg, 'aniversario_antecedencia', 0, 60, 'Antecedência do aniversário')::int,
+    'mensagens', m);
+
+  insert into app.config (id, dados, atualizado_em, atualizado_por) values (1, d, now(), u.id)
+  on conflict (id) do update set dados = excluded.dados, atualizado_em = now(), atualizado_por = u.id;
+  return app.cfg();
+end $$;
+
+-- CASHBACK ------------------------------------------------------------
+-- Consulta um cupom digitado na venda (só administrador registra vendas).
+create or replace function public.consultar_cupom(p_token text, p_codigo text) returns jsonb
+language plpgsql security definer set search_path = app, public, extensions, pg_temp as $$
+declare u app.usuarios; cb app.cashbacks; c app.clientes;
+begin
+  u := app.exigir_admin(p_token);
+  select * into cb from app.cashbacks where codigo = app.norm_cupom(p_codigo);
+  if not found then raise exception 'Cupom não encontrado. Confira o código.'; end if;
+  select * into c from app.clientes where id = cb.cliente_id;
+  return app.cupom_json(cb) || jsonb_build_object(
+    'cliente', app.cliente_json(c) || jsonb_build_object('vendedor_nome', (select nome from app.usuarios where id = c.vendedor_id)),
+    'cliente_cashback', app.cashback_cliente(c.id));
+end $$;
+
+create or replace function public.listar_cashback(p_token text, p_filtros jsonb) returns jsonb
+language plpgsql security definer set search_path = app, public, extensions, pg_temp as $$
+declare u app.usuarios; v_sit text; v_busca text; v_dig text; v_hoje date := app.hoje(); v_ini date; v_admin boolean;
+begin
+  u := app.usuario_da_sessao(p_token);
+  v_admin := u.papel = 'admin';
+  p_filtros := coalesce(p_filtros, '{}'::jsonb);
+  v_sit := coalesce(nullif(p_filtros->>'situacao', ''), 'ativo');
+  v_busca := nullif(trim(p_filtros->>'busca'), '');
+  v_dig := app.digitos(v_busca);
+  if v_dig is not null and length(v_dig) < 4 then v_dig := null; end if;
+  v_ini := date_trunc('month', v_hoje)::date;
+  return (
+    with escopo as (
+      select cb as linha, cb.id, cb.cliente_id, cb.codigo, cb.origem, cb.valor, cb.valor_abatido, cb.status,
+             cb.expira_em, cb.criado_em, cb.usado_em, cb.enviado_em, cb.venda_origem_id,
+             c.nome as cliente_nome, c.whatsapp as cliente_whatsapp, c.vendedor_id as cliente_vendedor_id,
+             case when cb.status = 'ativo' and cb.expira_em < v_hoje then 'expirado' else cb.status end as situacao
+        from app.cashbacks cb join app.clientes c on c.id = cb.cliente_id
+       where v_admin or c.vendedor_id = u.id
+          or exists (select 1 from app.vendas v where v.cliente_id = c.id and v.vendedor_id = u.id)
+    )
+    select jsonb_build_object(
+      'resumo', (select jsonb_build_object(
+          'ativo_valor', coalesce(sum(e.valor) filter (where e.situacao = 'ativo'), 0),
+          'ativo_qtd', count(*) filter (where e.situacao = 'ativo'),
+          'clientes_com_saldo', count(distinct e.cliente_id) filter (where e.situacao = 'ativo'),
+          'vencendo_valor', coalesce(sum(e.valor) filter (where e.situacao = 'ativo' and e.expira_em <= v_hoje + 15), 0),
+          'vencendo_qtd', count(*) filter (where e.situacao = 'ativo' and e.expira_em <= v_hoje + 15),
+          'gerado_mes', coalesce(sum(e.valor) filter (where e.origem = 'venda' and e.status <> 'cancelado'
+                                   and (e.criado_em at time zone 'America/Sao_Paulo')::date >= v_ini), 0),
+          'usado_mes', coalesce(sum(e.valor_abatido) filter (where e.status = 'usado'
+                                   and (e.usado_em at time zone 'America/Sao_Paulo')::date >= v_ini), 0),
+          'nao_enviados', count(*) filter (where e.situacao = 'ativo' and e.enviado_em is null))
+        from escopo e),
+      'cupons', (select coalesce(jsonb_agg(s.j order by s.ordem1 nulls last, s.criado_em desc), '[]'::jsonb) from (
+          select app.cupom_json(e.linha) || jsonb_build_object(
+                   'cliente_nome', e.cliente_nome, 'cliente_whatsapp', e.cliente_whatsapp,
+                   'vendedor_nome', coalesce(
+                      (select x.nome from app.usuarios x where x.id = e.cliente_vendedor_id),
+                      (select x.nome from app.vendas v join app.usuarios x on x.id = v.vendedor_id where v.id = e.venda_origem_id))) as j,
+                 case when e.situacao = 'ativo' then coalesce(e.expira_em, '2999-12-31'::date) end as ordem1,
+                 e.criado_em
+            from escopo e
+           where (v_sit = 'todos' or e.situacao = v_sit)
+             and (v_busca is null or e.cliente_nome ilike '%' || v_busca || '%' or e.codigo = app.norm_cupom(v_busca)
+                  or (v_dig is not null and e.cliente_whatsapp like '%' || v_dig || '%'))
+           order by 2 nulls last, e.criado_em desc
+           limit 500) s)
+    )
+  );
+end $$;
+
+create or replace function public.marcar_cupom_enviado(p_token text, p_id uuid) returns jsonb
+language plpgsql security definer set search_path = app, public, extensions, pg_temp as $$
+declare u app.usuarios; v_cli uuid;
+begin
+  u := app.usuario_da_sessao(p_token);
+  select cliente_id into v_cli from app.cashbacks where id = p_id;
+  if not found or not app.pode_ver_cliente(u, v_cli) then raise exception 'Cupom não encontrado'; end if;
+  update app.cashbacks set enviado_em = coalesce(enviado_em, now()) where id = p_id;
+  return jsonb_build_object('ok', true);
+end $$;
+
+create or replace function public.cancelar_cupom(p_token text, p_id uuid, p_motivo text) returns jsonb
+language plpgsql security definer set search_path = app, public, extensions, pg_temp as $$
+declare u app.usuarios;
+begin
+  u := app.exigir_admin(p_token);
+  update app.cashbacks set status = 'cancelado', cancelado_em = now(),
+         motivo = coalesce(nullif(trim(p_motivo), ''), 'Cancelado pelo administrador')
+   where id = p_id and status = 'ativo';
+  if not found then raise exception 'Só dá para cancelar cupom que ainda não foi usado'; end if;
+  return jsonb_build_object('ok', true);
+end $$;
+
+-- LEMBRETES PÓS-VENDA -------------------------------------------------
+-- Cada venda com cliente gera lembretes em D+4, D+15, D+30 e D+45 (configurável).
+-- Se o cliente comprar de novo antes do dia do lembrete, o ciclo recomeça pela compra nova.
+create or replace function app.lembretes_calc(p_admin boolean, p_usuario uuid, p_de date, p_ate date)
+returns table (tipo text, dias int, venda_id uuid, venda_numero bigint, venda_data date, devido date, total numeric,
+               cliente_id uuid, cliente_nome text, cliente_whatsapp text, vendedor_id uuid, vendedor_nome text,
+               feito text, feito_em timestamptz)
+language sql stable as $$
+  with l as (select app.cfg()->'lembretes' as l),
+  tipos as (
+    select t.tipo, (l.l->t.tipo->>'dias')::int as dias
+      from l, unnest(array['agradecimento','oferta','chopp','cashback']) as t(tipo)
+     where coalesce((l.l->t.tipo->>'ativo')::boolean, true)
+  )
+  select t.tipo, t.dias, v.id, v.numero, v.data, v.data + t.dias, v.total,
+         c.id, c.nome, c.whatsapp, v.vendedor_id, uv.nome, lf.acao, lf.feito_em
+    from tipos t
+    join app.vendas v on v.data between p_de - t.dias and p_ate - t.dias
+    join app.clientes c on c.id = v.cliente_id
+    join app.usuarios uv on uv.id = v.vendedor_id
+    left join app.lembretes_feitos lf on lf.tipo = t.tipo and lf.venda_id = v.id
+   where not v.cancelada
+     and c.whatsapp is not null
+     and (p_admin or v.vendedor_id = p_usuario)
+     and not exists (
+       select 1 from app.vendas v2
+        where v2.cliente_id = v.cliente_id and not v2.cancelada and v2.id <> v.id
+          and (v2.data > v.data or (v2.data = v.data and v2.criado_em > v.criado_em))
+          and v2.data <= v.data + t.dias)
+     and (t.tipo <> 'cashback' or exists (
+       select 1 from app.cashbacks cb where cb.cliente_id = c.id and cb.status = 'ativo'
+          and (cb.expira_em is null or cb.expira_em >= app.hoje())))
+$$;
+
+create or replace function public.listar_lembretes(p_token text) returns jsonb
+language plpgsql security definer set search_path = app, public, extensions, pg_temp as $$
+declare u app.usuarios; v_hoje date := app.hoje(); v_atraso int;
+begin
+  u := app.usuario_da_sessao(p_token);
+  v_atraso := coalesce((app.cfg()->>'lembretes_atraso_max')::int, 10);
+  return jsonb_build_object(
+    'hoje', v_hoje,
+    'itens', (select coalesce(jsonb_agg(jsonb_build_object(
+        'tipo', l.tipo, 'dias', l.dias, 'venda_id', l.venda_id, 'venda_numero', l.venda_numero,
+        'venda_data', l.venda_data, 'devido', l.devido, 'total', l.total,
+        'cliente_id', l.cliente_id, 'cliente_nome', l.cliente_nome, 'cliente_whatsapp', l.cliente_whatsapp,
+        'vendedor_id', l.vendedor_id, 'vendedor_nome', l.vendedor_nome, 'feito', l.feito, 'feito_em', l.feito_em,
+        'produtos', (select coalesce(jsonb_agg(i.produto_nome order by i.ordem), '[]'::jsonb) from app.venda_itens i where i.venda_id = l.venda_id),
+        'cashback', case when l.tipo = 'cashback' then app.cashback_cliente(l.cliente_id) end)
+        order by l.devido, l.tipo, l.cliente_nome), '[]'::jsonb)
+      from app.lembretes_calc(u.papel = 'admin', u.id, v_hoje - v_atraso, v_hoje + 7) l
+      where l.feito is null or (l.feito_em at time zone 'America/Sao_Paulo')::date = v_hoje));
+end $$;
+
+create or replace function public.marcar_lembrete(p_token text, p_tipo text, p_venda_id uuid, p_acao text) returns jsonb
+language plpgsql security definer set search_path = app, public, extensions, pg_temp as $$
+declare u app.usuarios; v app.vendas;
+begin
+  u := app.usuario_da_sessao(p_token);
+  if p_tipo not in ('agradecimento','oferta','chopp','cashback') then raise exception 'Lembrete inválido'; end if;
+  select * into v from app.vendas where id = p_venda_id;
+  if not found or (u.papel <> 'admin' and v.vendedor_id <> u.id) then raise exception 'Lembrete não encontrado'; end if;
+  if p_acao = 'desfazer' then
+    delete from app.lembretes_feitos where tipo = p_tipo and venda_id = p_venda_id;
+  elsif p_acao in ('enviado','pulado') then
+    insert into app.lembretes_feitos (tipo, venda_id, cliente_id, acao, feito_por)
+    values (p_tipo, p_venda_id, v.cliente_id, p_acao, u.id)
+    on conflict (tipo, venda_id) where venda_id is not null
+    do update set acao = excluded.acao, feito_em = now(), feito_por = excluded.feito_por;
+  else
+    raise exception 'Ação inválida';
+  end if;
+  return jsonb_build_object('ok', true);
+end $$;
+
+-- ANIVERSÁRIOS --------------------------------------------------------
+create or replace function app.aniversarios_calc(p_admin boolean, p_usuario uuid, p_de date, p_ate date)
+returns table (cliente_id uuid, nome text, whatsapp text, nasc_dia int, nasc_mes int, nasc_ano int,
+               data date, idade int, vendedor_id uuid, vendedor_nome text, feito text, feito_em timestamptz)
+language sql stable as $$
+  select c.id, c.nome, c.whatsapp, c.nasc_dia, c.nasc_mes, c.nasc_ano, o.data,
+         case when c.nasc_ano is not null then extract(year from o.data)::int - c.nasc_ano end,
+         coalesce(c.vendedor_id, uv.vid), coalesce(cv.nome, uv.vnome), lf.acao, lf.feito_em
+    from app.clientes c
+    cross join lateral (
+      select app.aniv_data(c.nasc_dia, c.nasc_mes, y) as data
+        from generate_series(extract(year from p_de)::int, extract(year from p_ate)::int) y) o
+    left join app.usuarios cv on cv.id = c.vendedor_id
+    left join lateral (
+      select v.vendedor_id as vid, x.nome as vnome
+        from app.vendas v join app.usuarios x on x.id = v.vendedor_id
+       where v.cliente_id = c.id and not v.cancelada
+       order by v.data desc, v.criado_em desc limit 1) uv on true
+    left join app.lembretes_feitos lf
+      on lf.tipo = 'aniversario' and lf.cliente_id = c.id and lf.ano = extract(year from o.data)::int
+   where c.nasc_dia is not null
+     and o.data between p_de and p_ate
+     and (p_admin or c.vendedor_id = p_usuario
+          or exists (select 1 from app.vendas v where v.cliente_id = c.id and v.vendedor_id = p_usuario))
+$$;
+
+create or replace function public.listar_aniversarios(p_token text, p_dias int) returns jsonb
+language plpgsql security definer set search_path = app, public, extensions, pg_temp as $$
+declare u app.usuarios; v_hoje date := app.hoje(); v_dias int; v_admin boolean;
+begin
+  u := app.usuario_da_sessao(p_token);
+  v_admin := u.papel = 'admin';
+  v_dias := least(greatest(coalesce(p_dias, 30), 0), 360);
+  return jsonb_build_object(
+    'hoje', v_hoje,
+    'itens', (select coalesce(jsonb_agg(jsonb_build_object(
+        'cliente_id', a.cliente_id, 'nome', a.nome, 'whatsapp', a.whatsapp,
+        'nasc_dia', a.nasc_dia, 'nasc_mes', a.nasc_mes, 'nasc_ano', a.nasc_ano,
+        'data', a.data, 'idade', a.idade, 'vendedor_id', a.vendedor_id, 'vendedor_nome', a.vendedor_nome,
+        'feito', a.feito, 'feito_em', a.feito_em,
+        'cashback', (select coalesce(sum(cb.valor), 0) from app.cashbacks cb where cb.cliente_id = a.cliente_id
+                      and cb.status = 'ativo' and (cb.expira_em is null or cb.expira_em >= v_hoje)),
+        'ultima_compra', (select max(v.data) from app.vendas v where v.cliente_id = a.cliente_id and not v.cancelada),
+        'total_compras', (select coalesce(sum(v.total), 0) from app.vendas v where v.cliente_id = a.cliente_id and not v.cancelada))
+        order by a.data, a.nome), '[]'::jsonb)
+      from app.aniversarios_calc(v_admin, u.id, v_hoje - 3, v_hoje + v_dias) a
+      where a.data >= v_hoje or a.feito is null),
+    'sem_data', (select count(*) from app.clientes c where c.nasc_dia is null
+                  and (v_admin or c.vendedor_id = u.id
+                       or exists (select 1 from app.vendas v where v.cliente_id = c.id and v.vendedor_id = u.id))));
+end $$;
+
+create or replace function public.marcar_aniversario(p_token text, p_cliente_id uuid, p_ano int, p_acao text) returns jsonb
+language plpgsql security definer set search_path = app, public, extensions, pg_temp as $$
+declare u app.usuarios;
+begin
+  u := app.usuario_da_sessao(p_token);
+  if not exists (select 1 from app.clientes where id = p_cliente_id) or not app.pode_ver_cliente(u, p_cliente_id) then
+    raise exception 'Cliente não encontrado';
+  end if;
+  if p_ano is null or p_ano < 2000 or p_ano > 2100 then raise exception 'Ano inválido'; end if;
+  if p_acao = 'desfazer' then
+    delete from app.lembretes_feitos where tipo = 'aniversario' and cliente_id = p_cliente_id and ano = p_ano;
+  elsif p_acao in ('enviado','pulado') then
+    insert into app.lembretes_feitos (tipo, cliente_id, ano, acao, feito_por)
+    values ('aniversario', p_cliente_id, p_ano, p_acao, u.id)
+    on conflict (cliente_id, ano) where tipo = 'aniversario'
+    do update set acao = excluded.acao, feito_em = now(), feito_por = excluded.feito_por;
+  else
+    raise exception 'Ação inválida';
+  end if;
+  return jsonb_build_object('ok', true);
+end $$;
+
+-- CONTADORES (bolinhas vermelhas do menu) ------------------------------
+create or replace function public.contadores(p_token text) returns jsonb
+language plpgsql security definer set search_path = app, public, extensions, pg_temp as $$
+declare u app.usuarios; v_hoje date := app.hoje(); v_admin boolean; v_atraso int;
+begin
+  u := app.usuario_da_sessao(p_token);
+  v_admin := u.papel = 'admin';
+  v_atraso := coalesce((app.cfg()->>'lembretes_atraso_max')::int, 10);
+  return jsonb_build_object(
+    'lembretes', (select count(*) from app.lembretes_calc(v_admin, u.id, v_hoje - v_atraso, v_hoje) where feito is null),
+    'aniversarios', (select count(*) from app.aniversarios_calc(v_admin, u.id, v_hoje - 3, v_hoje) where feito is null),
+    'delta_pedidos', case when v_admin then (select count(*) from app.delta_solicitacoes where status = 'pendente') else 0 end,
+    'delta_saldo', (select coalesce(sum(valor_delta), 0) from app.delta_lancamentos where vendedor_id = u.id and status = 'acumulando'));
+end $$;
+
+-- DELTA ---------------------------------------------------------------
+create or replace function app.delta_lanc_json(l app.delta_lancamentos) returns jsonb
+language sql stable as $$
+  select jsonb_build_object(
+    'id', l.id, 'numero', l.numero, 'vendedor_id', l.vendedor_id, 'venda_id', l.venda_id,
+    'venda_numero', v.numero, 'venda_criada_em', v.criado_em, 'forma_pagamento', v.forma_pagamento,
+    'data_venda', l.data_venda, 'cliente_nome', l.cliente_nome, 'valor_venda', l.valor_venda, 'pct', l.pct,
+    'valor_delta', l.valor_delta, 'obs', l.obs, 'status', l.status, 'solicitacao_id', l.solicitacao_id,
+    'motivo_recusa', l.motivo_recusa, 'criado_em', l.criado_em, 'fotos_apagadas_em', l.fotos_apagadas_em,
+    'arquivos', (select coalesce(jsonb_agg(jsonb_build_object('tipo', a.tipo, 'mime', a.mime, 'tamanho', a.tamanho) order by a.tipo), '[]'::jsonb)
+                   from app.delta_arquivos a where a.lancamento_id = l.id))
+  from (select 1) um left join app.vendas v on v.id = l.venda_id
+$$;
+
+create or replace function app.delta_sol_json(s app.delta_solicitacoes, p_detalhe boolean) returns jsonb
+language sql stable as $$
+  select jsonb_build_object(
+    'id', s.id, 'numero', s.numero, 'vendedor_id', s.vendedor_id,
+    'vendedor_nome', (select nome from app.usuarios where id = s.vendedor_id),
+    'status', s.status, 'valor_solicitado', s.valor_solicitado, 'valor_pago', s.valor_pago, 'qtd', s.qtd,
+    'periodo_de', s.periodo_de, 'periodo_ate', s.periodo_ate, 'obs_vendedor', s.obs_vendedor, 'obs_admin', s.obs_admin,
+    'criado_em', s.criado_em, 'decidido_em', s.decidido_em,
+    'decidido_por_nome', (select nome from app.usuarios where id = s.decidido_por),
+    'lancamentos', case when p_detalhe then (
+        select coalesce(jsonb_agg(app.delta_lanc_json(l) order by l.data_venda, l.criado_em), '[]'::jsonb)
+          from app.delta_lancamentos l where l.solicitacao_id = s.id) end)
+$$;
+
+-- Apaga as fotos de deltas já pagos/recusados depois do prazo configurado.
+create or replace function app.delta_limpar_fotos() returns void
+language plpgsql as $$
+declare v_dias int := coalesce((app.cfg()->>'delta_fotos_dias')::int, 60);
+begin
+  with alvo as (
+    update app.delta_lancamentos l set fotos_apagadas_em = now()
+      from (select l2.id from app.delta_lancamentos l2
+              left join app.delta_solicitacoes s on s.id = l2.solicitacao_id
+             where l2.status in ('pago','recusado') and l2.fotos_apagadas_em is null
+               and coalesce(s.decidido_em, l2.criado_em) < now() - make_interval(days => v_dias)) x
+     where l.id = x.id
+    returning l.id)
+  delete from app.delta_arquivos a using alvo where a.lancamento_id = alvo.id;
+end $$;
+
+create or replace function public.delta_painel(p_token text, p_vendedor_id uuid) returns jsonb
+language plpgsql security definer set search_path = app, public, extensions, pg_temp as $$
+declare u app.usuarios; vd app.usuarios; cfg jsonb := app.cfg(); v_formas text[]; v_hoje date := app.hoje();
+begin
+  u := app.usuario_da_sessao(p_token);
+  if u.papel = 'admin' then
+    select * into vd from app.usuarios where id = coalesce(p_vendedor_id, u.id);
+  else
+    vd := u;
+  end if;
+  if vd.id is null then raise exception 'Vendedor não encontrado'; end if;
+  v_formas := array(select jsonb_array_elements_text(cfg->'delta_formas'));
+  perform app.delta_limpar_fotos();
+  return jsonb_build_object(
+    'vendedor', jsonb_build_object('id', vd.id, 'nome', vd.nome, 'vende', vd.vende),
+    'pct', (cfg->>'delta_pct')::numeric,
+    'formas', cfg->'delta_formas',
+    'saldo', (select jsonb_build_object('valor', coalesce(sum(l.valor_delta), 0), 'vendas', coalesce(sum(l.valor_venda), 0),
+                       'qtd', count(*), 'desde', min(l.data_venda), 'ate', max(l.data_venda))
+                from app.delta_lancamentos l where l.vendedor_id = vd.id and l.status = 'acumulando'),
+    'lancamentos', (select coalesce(jsonb_agg(app.delta_lanc_json(l) order by l.data_venda desc, l.criado_em desc), '[]'::jsonb)
+                      from app.delta_lancamentos l where l.vendedor_id = vd.id and l.status = 'acumulando'),
+    'recusados', (select coalesce(jsonb_agg(app.delta_lanc_json(l) order by l.criado_em desc), '[]'::jsonb)
+                    from app.delta_lancamentos l
+                    left join app.delta_solicitacoes s on s.id = l.solicitacao_id
+                   where l.vendedor_id = vd.id and l.status = 'recusado'
+                     and coalesce(s.decidido_em, l.criado_em) > now() - interval '30 days'),
+    'pendente', (select app.delta_sol_json(s, true) from app.delta_solicitacoes s
+                  where s.vendedor_id = vd.id and s.status = 'pendente' order by s.criado_em desc limit 1),
+    'historico', (select coalesce(jsonb_agg(app.delta_sol_json(s, false) order by s.criado_em desc), '[]'::jsonb) from (
+                    select * from app.delta_solicitacoes s where s.vendedor_id = vd.id and s.status <> 'pendente'
+                     order by s.criado_em desc limit 24) s),
+    'pago_ano', (select coalesce(sum(s.valor_pago), 0) from app.delta_solicitacoes s
+                  where s.vendedor_id = vd.id and s.status = 'pago'
+                    and extract(year from s.decidido_em at time zone 'America/Sao_Paulo') = extract(year from v_hoje)),
+    'elegiveis', (select coalesce(jsonb_agg(jsonb_build_object(
+                     'id', v.id, 'numero', v.numero, 'data', v.data, 'criado_em', v.criado_em, 'total', v.total,
+                     'forma_pagamento', v.forma_pagamento, 'cliente_nome', coalesce(c.nome, v.cliente_nome),
+                     'resumo', (select string_agg(i.quantidade || 'x ' || i.produto_nome, ', ' order by i.ordem)
+                                  from app.venda_itens i where i.venda_id = v.id))
+                     order by v.data desc, v.numero desc), '[]'::jsonb)
+                    from app.vendas v left join app.clientes c on c.id = v.cliente_id
+                   where v.vendedor_id = vd.id and not v.cancelada and v.data >= v_hoje - 60
+                     and v.forma_pagamento = any (v_formas) and v.desconto = 0 and v.cashback_usado = 0 and v.total > 0
+                     and not exists (select 1 from app.delta_lancamentos l where l.venda_id = v.id and l.status <> 'recusado'))
+  );
+end $$;
+
+create or replace function app.delta_arquivo_ler(a jsonb, rotulo text, out mime text, out nome text, out dados bytea)
+language plpgsql as $$
+declare b64 text;
+begin
+  if a is null or jsonb_typeof(a) <> 'object' then raise exception 'Anexe a foto %', rotulo; end if;
+  mime := lower(coalesce(a->>'mime', ''));
+  if mime not in ('image/jpeg','image/png','image/webp','application/pdf') then
+    raise exception 'A foto % precisa ser imagem (JPG/PNG) ou PDF', rotulo;
+  end if;
+  nome := left(nullif(trim(a->>'nome'), ''), 120);
+  b64 := regexp_replace(coalesce(a->>'base64', ''), '^data:[^,]*,', '');
+  begin
+    dados := decode(b64, 'base64');
+  exception when others then
+    raise exception 'Não foi possível ler a foto %', rotulo;
+  end;
+  if dados is null or length(dados) < 100 then raise exception 'Anexe a foto %', rotulo; end if;
+  if length(dados) > 4 * 1024 * 1024 then raise exception 'A foto % é grande demais (máximo 4 MB)', rotulo; end if;
+end $$;
+
+create or replace function public.delta_salvar(p_token text, p_dados jsonb) returns jsonb
+language plpgsql security definer set search_path = app, public, extensions, pg_temp as $$
+declare u app.usuarios; vd app.usuarios; v app.vendas; cfg jsonb := app.cfg(); v_formas text[];
+        v_valor numeric; v_data date; v_cli text; v_pct numeric; l app.delta_lancamentos; a1 record; a2 record;
+begin
+  u := app.usuario_da_sessao(p_token);
+  if u.papel = 'admin' and nullif(p_dados->>'vendedor_id', '') is not null then
+    select * into vd from app.usuarios where id = (p_dados->>'vendedor_id')::uuid and vende;
+    if not found then raise exception 'Vendedor inválido'; end if;
+  else
+    vd := u;
+    if not vd.vende then raise exception 'Apenas vendedores acumulam delta'; end if;
+  end if;
+  v_formas := array(select jsonb_array_elements_text(cfg->'delta_formas'));
+  v_pct := (cfg->>'delta_pct')::numeric;
+
+  if nullif(p_dados->>'venda_id', '') is not null then
+    select * into v from app.vendas where id = (p_dados->>'venda_id')::uuid for update;
+    if not found or v.vendedor_id <> vd.id then raise exception 'Venda não encontrada para este vendedor'; end if;
+    if v.cancelada then raise exception 'Esta venda foi cancelada'; end if;
+    if not (v.forma_pagamento = any (v_formas)) then
+      raise exception 'Só entram no delta vendas pagas em %', array_to_string(v_formas, ', ');
+    end if;
+    if v.desconto > 0 or v.cashback_usado > 0 then raise exception 'Venda com desconto ou cashback não entra no delta'; end if;
+    if exists (select 1 from app.delta_lancamentos where venda_id = v.id and status <> 'recusado') then
+      raise exception 'Esta venda já está no delta';
+    end if;
+    v_valor := v.total; v_data := v.data;
+    v_cli := coalesce((select nome from app.clientes where id = v.cliente_id), v.cliente_nome);
+  else
+    begin
+      v_valor := round(nullif(p_dados->>'valor_venda', '')::numeric, 2);
+      v_data := nullif(p_dados->>'data_venda', '')::date;
+    exception when others then
+      raise exception 'Valor ou data inválidos';
+    end;
+    if v_valor is null or v_valor <= 0 or v_valor > 1000000 then raise exception 'Informe o valor da venda'; end if;
+    if v_data is null or v_data > app.hoje() or v_data < app.hoje() - 365 then raise exception 'Informe a data da venda'; end if;
+    v_cli := left(nullif(trim(p_dados->>'cliente_nome'), ''), 80);
+  end if;
+
+  select * into a1 from app.delta_arquivo_ler(p_dados->'comprovante', 'do comprovante');
+  select * into a2 from app.delta_arquivo_ler(p_dados->'boleta', 'da boleta');
+
+  insert into app.delta_lancamentos (vendedor_id, venda_id, data_venda, cliente_nome, valor_venda, pct, valor_delta, obs, criado_por)
+  values (vd.id, v.id, v_data, v_cli, v_valor, v_pct, round(v_valor * v_pct / 100, 2),
+          left(nullif(trim(p_dados->>'obs'), ''), 300), u.id)
+  returning * into l;
+  insert into app.delta_arquivos (lancamento_id, tipo, mime, nome, tamanho, dados)
+  values (l.id, 'comprovante', a1.mime, a1.nome, length(a1.dados), a1.dados),
+         (l.id, 'boleta', a2.mime, a2.nome, length(a2.dados), a2.dados);
+  return app.delta_lanc_json(l);
+end $$;
+
+create or replace function public.delta_excluir(p_token text, p_id uuid) returns jsonb
+language plpgsql security definer set search_path = app, public, extensions, pg_temp as $$
+declare u app.usuarios;
+begin
+  u := app.usuario_da_sessao(p_token);
+  delete from app.delta_lancamentos where id = p_id and status = 'acumulando' and (u.papel = 'admin' or vendedor_id = u.id);
+  if not found then raise exception 'Só dá para apagar lançamento que ainda não foi solicitado'; end if;
+  return jsonb_build_object('ok', true);
+end $$;
+
+create or replace function public.delta_arquivo(p_token text, p_lancamento_id uuid, p_tipo text) returns jsonb
+language plpgsql security definer set search_path = app, public, extensions, pg_temp as $$
+declare u app.usuarios; a app.delta_arquivos; v_vend uuid;
+begin
+  u := app.usuario_da_sessao(p_token);
+  select vendedor_id into v_vend from app.delta_lancamentos where id = p_lancamento_id;
+  if not found or (u.papel <> 'admin' and v_vend <> u.id) then raise exception 'Arquivo não encontrado'; end if;
+  select * into a from app.delta_arquivos where lancamento_id = p_lancamento_id and tipo = p_tipo;
+  if not found then raise exception 'Este arquivo não está mais disponível'; end if;
+  return jsonb_build_object('mime', a.mime, 'nome', a.nome, 'base64', translate(encode(a.dados, 'base64'), E'\n\r', ''));
+end $$;
+
+create or replace function public.delta_solicitar(p_token text, p_obs text) returns jsonb
+language plpgsql security definer set search_path = app, public, extensions, pg_temp as $$
+declare u app.usuarios; s app.delta_solicitacoes; v_qtd int; v_valor numeric; v_de date; v_ate date;
+begin
+  u := app.usuario_da_sessao(p_token);
+  if not u.vende then raise exception 'Apenas vendedores solicitam delta'; end if;
+  perform 1 from app.usuarios where id = u.id for update;   -- evita pedido duplicado por clique duplo
+  if exists (select 1 from app.delta_solicitacoes where vendedor_id = u.id and status = 'pendente') then
+    raise exception 'Você já tem uma solicitação aguardando aprovação';
+  end if;
+  select count(*), coalesce(sum(valor_delta), 0), min(data_venda), max(data_venda)
+    into v_qtd, v_valor, v_de, v_ate
+    from app.delta_lancamentos where vendedor_id = u.id and status = 'acumulando';
+  if v_qtd = 0 then raise exception 'Nenhum delta acumulado para solicitar'; end if;
+  insert into app.delta_solicitacoes (vendedor_id, valor_solicitado, qtd, periodo_de, periodo_ate, obs_vendedor)
+  values (u.id, v_valor, v_qtd, v_de, v_ate, left(nullif(trim(p_obs), ''), 300))
+  returning * into s;
+  update app.delta_lancamentos set status = 'solicitado', solicitacao_id = s.id
+   where vendedor_id = u.id and status = 'acumulando';
+  return app.delta_sol_json(s, false);
+end $$;
+
+create or replace function public.delta_cancelar_solicitacao(p_token text, p_id uuid) returns jsonb
+language plpgsql security definer set search_path = app, public, extensions, pg_temp as $$
+declare u app.usuarios;
+begin
+  u := app.usuario_da_sessao(p_token);
+  update app.delta_solicitacoes set status = 'cancelado', decidido_em = now(), decidido_por = u.id
+   where id = p_id and status = 'pendente' and (vendedor_id = u.id or u.papel = 'admin');
+  if not found then raise exception 'Solicitação não encontrada ou já decidida'; end if;
+  update app.delta_lancamentos set status = 'acumulando', solicitacao_id = null
+   where solicitacao_id = p_id and status = 'solicitado';
+  return jsonb_build_object('ok', true);
+end $$;
+
+create or replace function public.delta_solicitacao(p_token text, p_id uuid) returns jsonb
+language plpgsql security definer set search_path = app, public, extensions, pg_temp as $$
+declare u app.usuarios; s app.delta_solicitacoes;
+begin
+  u := app.usuario_da_sessao(p_token);
+  select * into s from app.delta_solicitacoes where id = p_id;
+  if not found or (u.papel <> 'admin' and s.vendedor_id <> u.id) then raise exception 'Solicitação não encontrada'; end if;
+  return app.delta_sol_json(s, true);
+end $$;
+
+create or replace function public.delta_admin(p_token text) returns jsonb
+language plpgsql security definer set search_path = app, public, extensions, pg_temp as $$
+declare u app.usuarios; cfg jsonb := app.cfg(); v_hoje date := app.hoje();
+begin
+  u := app.exigir_admin(p_token);
+  perform app.delta_limpar_fotos();
+  return jsonb_build_object(
+    'pct', (cfg->>'delta_pct')::numeric,
+    'formas', cfg->'delta_formas',
+    'vendedores', (select coalesce(jsonb_agg(x order by x.pendente is null, x.nome), '[]'::jsonb) from (
+        select uv.id, uv.nome, uv.ativo,
+               (select coalesce(sum(l.valor_delta), 0) from app.delta_lancamentos l where l.vendedor_id = uv.id and l.status = 'acumulando') as acumulado,
+               (select count(*) from app.delta_lancamentos l where l.vendedor_id = uv.id and l.status = 'acumulando') as qtd,
+               (select app.delta_sol_json(s, false) from app.delta_solicitacoes s
+                 where s.vendedor_id = uv.id and s.status = 'pendente' order by s.criado_em desc limit 1) as pendente,
+               (select coalesce(sum(s.valor_pago), 0) from app.delta_solicitacoes s where s.vendedor_id = uv.id and s.status = 'pago'
+                  and date_trunc('month', s.decidido_em at time zone 'America/Sao_Paulo') = date_trunc('month', v_hoje::timestamp)) as pago_mes,
+               (select coalesce(sum(s.valor_pago), 0) from app.delta_solicitacoes s where s.vendedor_id = uv.id and s.status = 'pago'
+                  and extract(year from s.decidido_em at time zone 'America/Sao_Paulo') = extract(year from v_hoje)) as pago_ano
+          from app.usuarios uv
+         where uv.vende and (uv.ativo or exists (select 1 from app.delta_lancamentos l where l.vendedor_id = uv.id and l.status in ('acumulando','solicitado')))
+      ) x),
+    'pendentes', (select coalesce(jsonb_agg(app.delta_sol_json(s, false) order by s.criado_em), '[]'::jsonb)
+                    from app.delta_solicitacoes s where s.status = 'pendente'),
+    'historico', (select coalesce(jsonb_agg(app.delta_sol_json(s, false) order by s.decidido_em desc), '[]'::jsonb) from (
+                    select * from app.delta_solicitacoes s where s.status in ('pago','recusado')
+                     order by s.decidido_em desc limit 40) s)
+  );
+end $$;
+
+create or replace function public.delta_decidir(p_token text, p_id uuid, p_aprovar boolean, p_recusar jsonb, p_obs text) returns jsonb
+language plpgsql security definer set search_path = app, public, extensions, pg_temp as $$
+declare u app.usuarios; s app.delta_solicitacoes; r jsonb; n int; v_pago numeric;
+begin
+  u := app.exigir_admin(p_token);
+  select * into s from app.delta_solicitacoes where id = p_id for update;
+  if not found then raise exception 'Solicitação não encontrada'; end if;
+  if s.status <> 'pendente' then raise exception 'Esta solicitação já foi decidida'; end if;
+  if p_aprovar then
+    if jsonb_typeof(p_recusar) = 'array' then
+      for r in select * from jsonb_array_elements(p_recusar) loop
+        update app.delta_lancamentos
+           set status = 'recusado', motivo_recusa = coalesce(nullif(trim(r->>'motivo'), ''), 'Recusado pelo administrador')
+         where id = (r->>'id')::uuid and solicitacao_id = p_id and status = 'solicitado';
+      end loop;
+    end if;
+    update app.delta_lancamentos set status = 'pago' where solicitacao_id = p_id and status = 'solicitado';
+    get diagnostics n = row_count;
+    if n = 0 then raise exception 'Nenhum lançamento para pagar. Se nada está certo, use “Recusar solicitação”.'; end if;
+    select coalesce(sum(valor_delta), 0) into v_pago from app.delta_lancamentos where solicitacao_id = p_id and status = 'pago';
+    update app.delta_solicitacoes set status = 'pago', valor_pago = v_pago, decidido_em = now(), decidido_por = u.id,
+           obs_admin = left(nullif(trim(p_obs), ''), 300)
+     where id = p_id returning * into s;
+  else
+    update app.delta_lancamentos set status = 'acumulando', solicitacao_id = null
+     where solicitacao_id = p_id and status = 'solicitado';
+    update app.delta_solicitacoes set status = 'recusado', valor_pago = 0, decidido_em = now(), decidido_por = u.id,
+           obs_admin = left(nullif(trim(p_obs), ''), 300)
+     where id = p_id returning * into s;
+  end if;
+  perform app.delta_limpar_fotos();
+  return app.delta_sol_json(s, true);
+end $$;
+
 -- ---------------------------------------------------------------------
 -- Permissões
 -- ---------------------------------------------------------------------
@@ -925,7 +1928,11 @@ begin
       'login','logout','trocar_senha','dados_base','registrar_venda','cancelar_venda','listar_vendas',
       'listar_clientes','cliente_detalhe','salvar_cliente','excluir_cliente','listar_ajustes','salvar_ajuste',
       'mudar_status_ajuste','marcar_avisado','listar_metas','salvar_metas','painel','listar_usuarios',
-      'salvar_usuario','salvar_produto')
+      'salvar_usuario','salvar_produto',
+      'obter_config','salvar_config','consultar_cupom','listar_cashback','marcar_cupom_enviado','cancelar_cupom',
+      'listar_lembretes','marcar_lembrete','listar_aniversarios','marcar_aniversario','contadores',
+      'delta_painel','delta_salvar','delta_excluir','delta_arquivo','delta_solicitar','delta_cancelar_solicitacao',
+      'delta_solicitacao','delta_admin','delta_decidir')
   loop
     execute format('revoke all on function %s from public', f);
     if exists (select 1 from pg_roles where rolname = 'anon') then

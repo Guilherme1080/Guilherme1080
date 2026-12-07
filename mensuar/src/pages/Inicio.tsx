@@ -63,6 +63,7 @@ function PainelAdmin({ p }: { p: Painel }) {
         </div>
       )}
 
+      <ParaHoje />
       <AlertasAjustes ajustes={p.ajustes} hoje={periodo.hoje} />
 
       <MetaCard titulo={`Meta da loja · ${mesNome(periodo.ano, periodo.mes)}`} meta={loja.meta} vendido={loja.vendido_mes} m={m} periodo={periodo}
@@ -147,6 +148,7 @@ function PainelVendedor({ p }: { p: Painel }) {
         <Stat rotulo="Peças por venda" valor={numero(pa)} />
       </div>
 
+      <ParaHoje />
       <AlertasAjustes ajustes={p.ajustes} hoje={periodo.hoje} />
 
       <Ranking vendedores={p.vendedores} periodo={periodo} destaque={usuario?.id} />
@@ -365,6 +367,36 @@ function UltimasVendas({ p }: { p: Painel }) {
           ))}
         </ul>
       )}
+    </Card>
+  )
+}
+
+function ParaHoje() {
+  const { admin, contadores } = useApp()
+  const itens = [
+    { n: contadores.lembretes, txt: contadores.lembretes === 1 ? 'mensagem pós-venda para mandar' : 'mensagens pós-venda para mandar', cor: 'alerta', ic: 'whatsapp', href: '#/lembretes' },
+    { n: contadores.aniversarios, txt: contadores.aniversarios === 1 ? 'aniversariante para dar parabéns' : 'aniversariantes para dar parabéns', cor: 'info', ic: 'bolo', href: '#/aniversarios' },
+    ...(admin ? [{ n: contadores.delta_pedidos, txt: contadores.delta_pedidos === 1 ? 'pedido de delta para aprovar' : 'pedidos de delta para aprovar', cor: 'ok', ic: 'dinheiro', href: '#/delta' }] : []),
+  ].filter((i) => i.n > 0)
+  if (!itens.length && (admin || !contadores.delta_saldo)) return null
+  return (
+    <Card titulo={<><Icone nome="sino" tam={18} /> Para hoje</>} className="card-alertas">
+      <div className="alertas">
+        {itens.map((i) => (
+          <a key={i.txt} href={i.href} className={`alerta alerta-${i.cor}`}>
+            <Icone nome={i.ic} tam={18} />
+            <b>{i.n}</b>
+            <span>{i.txt}</span>
+          </a>
+        ))}
+        {!admin && contadores.delta_saldo > 0 && (
+          <a href="#/delta" className="alerta alerta-neutro">
+            <Icone nome="dinheiro" tam={18} />
+            <b>{dinheiro(contadores.delta_saldo)}</b>
+            <span>de delta acumulado</span>
+          </a>
+        )}
+      </div>
     </Card>
   )
 }

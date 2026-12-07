@@ -61,13 +61,16 @@ export function Vendas() {
   }, [lista])
 
   function exportar() {
-    const linhas = [['Numero', 'Data', 'Vendedor', 'Cliente', 'WhatsApp', 'Itens', 'Pecas', 'Subtotal', 'Desconto', 'Total', 'Pagamento', 'Parcelas', 'Cancelada', 'Observacoes']]
+    const linhas = [['Numero', 'Data', 'Vendedor', 'Cliente', 'WhatsApp', 'Itens', 'Pecas', 'Subtotal', 'Desconto', 'Cashback usado', 'Total', 'Pagamento', 'Parcelas', 'Cashback gerado', 'Cupons usados', 'Cancelada', 'Observacoes']]
     lista.forEach((v) => linhas.push([
       String(v.numero), dataBR(v.data), v.vendedor_nome, v.cliente_nome || '', foneBR(v.cliente_whatsapp),
       v.itens.map((i) => `${i.quantidade}x ${i.produto_nome}${i.tamanho ? ` (${i.tamanho})` : ''}`).join(' | '),
       String(v.itens.reduce((a, i) => a + i.quantidade, 0)),
-      v.subtotal.toFixed(2).replace('.', ','), v.desconto.toFixed(2).replace('.', ','), v.total.toFixed(2).replace('.', ','),
-      v.forma_pagamento, v.parcelas ? String(v.parcelas) : '', v.cancelada ? 'sim' : 'não', v.observacoes || '',
+      v.subtotal.toFixed(2).replace('.', ','), v.desconto.toFixed(2).replace('.', ','), Number(v.cashback_usado || 0).toFixed(2).replace('.', ','), v.total.toFixed(2).replace('.', ','),
+      v.forma_pagamento, v.parcelas ? String(v.parcelas) : '',
+      (v.cupons_gerados || []).filter((c) => c.origem === 'venda').reduce((t, c) => t + Number(c.valor), 0).toFixed(2).replace('.', ','),
+      (v.cupons_usados || []).map((c) => c.codigo).join(' '),
+      v.cancelada ? 'sim' : 'não', v.observacoes || '',
     ]))
     const csv = '﻿' + linhas.map((l) => l.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(';')).join('\r\n')
     const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }))
@@ -145,6 +148,7 @@ export function CardVenda({ v, aoMudar }: { v: Venda; aoMudar: () => void }) {
           <span className="muted mini">#{v.numero} · {horaBR(v.criado_em)} · {v.vendedor_nome} · {v.forma_pagamento}{v.parcelas ? ` ${v.parcelas}x` : ''} · {pecas} pç</span>
           <span className="venda-selos">
             {v.ajustes > 0 && <Selo cor="info">ajuste</Selo>}
+            {v.cashback_usado > 0 && <Selo cor="ok">cashback</Selo>}
             {v.cancelada && <Selo cor="perigo">cancelada</Selo>}
           </span>
         </div>
@@ -155,19 +159,23 @@ export function CardVenda({ v, aoMudar }: { v: Venda; aoMudar: () => void }) {
 }
 
 function DetalheVenda({ v, fechar, aoMudar }: { v: Venda; fechar: () => void; aoMudar: () => void }) {
-  const { admin } = useApp()
+  const { admin, config, recarregarContadores } = useApp()
   const toast = useToast()
   const confirmar = useConfirmar()
+  const gerado = (v.cupons_gerados || []).find((c) => c.origem === 'venda')
+  const saldo = (v.cupons_gerados || []).find((c) => c.origem === 'saldo')
   async function cancelar() {
     const r = await confirmar({
       titulo: `Cancelar venda #${v.numero}?`,
-      texto: <>A venda de <b>{dinheiro(v.total)}</b> deixa de contar nas metas e relatórios.{v.ajustes > 0 && ' Os ajustes ligados a ela também serão cancelados.'}</>,
+      texto: <>A venda de <b>{dinheiro(v.total)}</b> deixa de contar nas metas e relatórios.{v.ajustes > 0 && ' Os ajustes ligados a ela também serão cancelados.'}
+        {gerado && ' O cupom de cashback gerado por ela é cancelado.'}{v.cashback_usado > 0 && ' O cashback usado volta para o cliente.'}</>,
       ok: 'Cancelar venda', perigo: true, pedirMotivo: 'Motivo',
     })
     if (!r) return
     try {
-      await rpc('cancelar_venda', { p_id: v.id, p_motivo: r.motivo })
-      toast('Venda cancelada')
+      const res = await rpc<{ ok: boolean; avisos?: string[] }>('cancelar_venda', { p_id: v.id, p_motivo: r.motivo })
+      toast(['Venda cancelada.', ...(res?.avisos || [])].join(' '), res?.avisos?.length ? 'info' : 'ok')
+      recarregarContadores()
       fechar()
       aoMudar()
     } catch (e) {
@@ -192,8 +200,17 @@ function DetalheVenda({ v, fechar, aoMudar }: { v: Venda; fechar: () => void; ao
           <li key={k}><span>{i.quantidade}× {i.produto_nome}{i.tamanho ? ` (${i.tamanho})` : ''}</span><span>{dinheiro(i.valor_unit * i.quantidade)}</span></li>
         ))}
         {v.desconto > 0 && <li><span>Desconto</span><span>− {dinheiro(v.desconto)}</span></li>}
-        <li className="resumo-total"><span>Total</span><strong>{dinheiro(v.total)}</strong></li>
+        {v.cashback_usado > 0 && <li><span>Cashback ({v.cupons_usados.map((c) => c.codigo).join(', ')})</span><span>− {dinheiro(v.cashback_usado)}</span></li>}
+        <li className="resumo-total"><span>{v.cashback_usado > 0 ? 'Pago' : 'Total'}</span><strong>{dinheiro(v.total)}</strong></li>
       </ul>
+      {(gerado || saldo) && (
+        <div className="aviso-suave mini">
+          <Icone nome="cupom" tam={14} />{' '}
+          {gerado && <>Gerou <b>{dinheiro(gerado.valor)}</b> de cashback ({gerado.codigo} · {gerado.situacao === 'ativo' ? 'disponível' : gerado.situacao === 'usado' ? 'já usado' : gerado.situacao === 'expirado' ? 'vencido' : 'cancelado'}). </>}
+          {saldo && <>Sobra do cashback: <b>{dinheiro(saldo.valor)}</b> ({saldo.codigo}).</>}
+        </div>
+      )}
+      {!v.cancelada && v.delta_elegivel && <p className="muted mini"><Icone nome="dinheiro" tam={13} /> Conta para o delta ({config.delta_pct}%): {v.forma_pagamento} sem desconto.</p>}
       {v.observacoes && <p className="obs">{v.observacoes}</p>}
       {v.ajustes > 0 && <a className="link" href="#/ajustes" onClick={fechar}><Icone nome="tesoura" tam={14} /> Ver ajustes</a>}
       {v.cliente_whatsapp && <LinkWhats href={linkWhatsApp(v.cliente_whatsapp)} bloco>Conversar no WhatsApp</LinkWhats>}

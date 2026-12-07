@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { aoExpirarSessao, lerToken, lerUsuarioSalvo, limparSessao, rpc, salvarSessao } from './api'
 import { hojeSP } from './format'
-import type { Ajuste, DadosBase, Produto, Usuario, Vendedor } from './types'
+import type { Ajuste, Config, Contadores, DadosBase, Produto, Usuario, Vendedor } from './types'
 
 // ---------------------------------------------------------------- Rotas (hash)
 export function useRota() {
@@ -48,6 +48,26 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 }
 
 // ---------------------------------------------------------------- Sessão + dados base
+export const CONFIG_PADRAO: Config = {
+  cashback_ativo: true,
+  cashback_pct: 10,
+  cashback_min_pago_pct: 63,
+  cashback_validade_dias: 90,
+  delta_pct: 3,
+  delta_formas: ['Pix'],
+  delta_fotos_dias: 60,
+  lembretes: {
+    agradecimento: { ativo: true, dias: 4 },
+    oferta: { ativo: true, dias: 15 },
+    chopp: { ativo: true, dias: 30 },
+    cashback: { ativo: true, dias: 45 },
+  },
+  lembretes_atraso_max: 10,
+  aniversario_antecedencia: 7,
+  mensagens: {},
+}
+const CONTADORES_ZERO: Contadores = { lembretes: 0, aniversarios: 0, delta_pedidos: 0, delta_saldo: 0 }
+
 interface AppCtx {
   usuario: Usuario | null
   admin: boolean
@@ -55,12 +75,15 @@ interface AppCtx {
   vendedores: Vendedor[]
   produtos: Produto[]
   ajustesAbertos: Ajuste[]
+  config: Config
+  contadores: Contadores
   carregando: boolean
   entrar: (token: string, u: Usuario) => void
   sair: () => Promise<void>
   atualizarUsuario: (u: Usuario) => void
   recarregarBase: () => Promise<void>
   recarregarAjustes: () => Promise<void>
+  recarregarContadores: () => Promise<void>
 }
 const Ctx = createContext<AppCtx>(null as unknown as AppCtx)
 export const useApp = () => useContext(Ctx)
@@ -69,6 +92,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [usuario, setUsuario] = useState<Usuario | null>(() => (lerToken() ? lerUsuarioSalvo<Usuario>() : null))
   const [base, setBase] = useState<DadosBase | null>(null)
   const [ajustesAbertos, setAjustes] = useState<Ajuste[]>([])
+  const [contadores, setContadores] = useState<Contadores>(CONTADORES_ZERO)
   const [carregando, setCarregando] = useState<boolean>(!!usuario)
   const token = useRef(lerToken())
 
@@ -78,6 +102,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setUsuario(null)
     setBase(null)
     setAjustes([])
+    setContadores(CONTADORES_ZERO)
   }, [])
 
   useEffect(() => aoExpirarSessao(sairLocal), [sairLocal])
@@ -97,6 +122,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
   }, [])
 
+  const recarregarContadores = useCallback(async () => {
+    try {
+      setContadores(await rpc<Contadores>('contadores'))
+    } catch {
+      /* silencioso: badge apenas */
+    }
+  }, [])
+
   useEffect(() => {
     if (!usuario) return
     let vivo = true
@@ -105,12 +138,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
       .catch(() => {})
       .finally(() => vivo && setCarregando(false))
     recarregarAjustes()
-    const t = setInterval(() => {
-      if (document.visibilityState === 'visible') recarregarAjustes()
-    }, 120000)
+    recarregarContadores()
+    const atualizar = () => {
+      if (document.visibilityState !== 'visible') return
+      recarregarAjustes()
+      recarregarContadores()
+    }
+    const t = setInterval(atualizar, 120000)
+    document.addEventListener('visibilitychange', atualizar)
     return () => {
       vivo = false
       clearInterval(t)
+      document.removeEventListener('visibilitychange', atualizar)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [usuario?.id])
@@ -123,6 +162,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       vendedores: base?.vendedores || [],
       produtos: base?.produtos || [],
       ajustesAbertos,
+      config: { ...CONFIG_PADRAO, ...(base?.config || {}) },
+      contadores,
       carregando,
       entrar: (t, u) => {
         salvarSessao(t, u)
@@ -144,8 +185,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
       },
       recarregarBase,
       recarregarAjustes,
+      recarregarContadores,
     }),
-    [usuario, base, ajustesAbertos, carregando, sairLocal, recarregarBase, recarregarAjustes],
+    [usuario, base, ajustesAbertos, contadores, carregando, sairLocal, recarregarBase, recarregarAjustes, recarregarContadores],
   )
   return <Ctx.Provider value={valor}>{children}</Ctx.Provider>
 }

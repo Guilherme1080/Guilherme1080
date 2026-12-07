@@ -135,3 +135,54 @@ export function calcularMeta(p: {
   if (meta > 0) status = vendidoMes >= meta ? 'batida' : vendidoMes >= esperadoAteHoje * 0.98 ? 'ritmo' : 'abaixo'
   return { falta, progresso, metaDia, faltaHoje, diasDecorridos, esperadoAteHoje, projecao, status, mesAtual, mesPassado }
 }
+
+// ---------------------------------------------------------------- Aniversário
+function bissexto(a: number) {
+  return a % 4 === 0 && (a % 100 !== 0 || a % 400 === 0)
+}
+/** Data do aniversário em um ano (29/02 vira 28/02 em ano não bissexto). */
+export function aniversarioNoAno(dia: number, mes: number, ano: number) {
+  const d = mes === 2 && dia === 29 && !bissexto(ano) ? 28 : dia
+  return `${ano}-${String(mes).padStart(2, '0')}-${String(d).padStart(2, '0')}`
+}
+/** Próximo aniversário a partir de hoje (hoje conta) e quantos dias faltam. */
+export function proximoAniversario(dia: number | null | undefined, mes: number | null | undefined, hoje: string) {
+  if (!dia || !mes) return null
+  const ano = +hoje.slice(0, 4)
+  let data = aniversarioNoAno(dia, mes, ano)
+  if (data < hoje) data = aniversarioNoAno(dia, mes, ano + 1)
+  return { data, dias: diffDias(data, hoje) }
+}
+export function textoNascimento(dia: number | null | undefined, mes: number | null | undefined, ano?: number | null) {
+  if (!dia || !mes) return ''
+  const dm = `${String(dia).padStart(2, '0')}/${String(mes).padStart(2, '0')}`
+  return ano ? `${dm}/${ano}` : dm
+}
+/** Máscara enquanto digita: 15/03 ou 15/03/1990 */
+export function mascaraNascimento(v: string) {
+  const d = v.replace(/\D/g, '').slice(0, 8)
+  if (d.length <= 2) return d
+  if (d.length <= 4) return `${d.slice(0, 2)}/${d.slice(2)}`
+  return `${d.slice(0, 2)}/${d.slice(2, 4)}/${d.slice(4)}`
+}
+/** Lê "15/03" ou "15/03/1990". Vazio = null. Inválido = 'erro'. */
+export function lerNascimento(v: string, hoje = hojeSP()): { nasc_dia: number; nasc_mes: number; nasc_ano: number | null } | null | 'erro' {
+  const d = v.replace(/\D/g, '')
+  if (!d) return null
+  if (d.length !== 4 && d.length !== 8) return 'erro'
+  const dia = +d.slice(0, 2)
+  const mes = +d.slice(2, 4)
+  const ano = d.length === 8 ? +d.slice(4) : null
+  if (mes < 1 || mes > 12 || dia < 1) return 'erro'
+  const maxDia = new Date(Date.UTC(ano ?? 2000, mes, 0)).getUTCDate()
+  if (dia > maxDia) return 'erro'
+  if (ano !== null && (ano < 1900 || `${ano}-${String(mes).padStart(2, '0')}-${String(dia).padStart(2, '0')}` > hoje)) return 'erro'
+  return { nasc_dia: dia, nasc_mes: mes, nasc_ano: ano }
+}
+/** "hoje", "amanhã", "em 5 dias" para aniversários */
+export function quandoAniversario(dias: number) {
+  if (dias === 0) return 'hoje'
+  if (dias === 1) return 'amanhã'
+  if (dias < 0) return dias === -1 ? 'ontem' : `há ${-dias} dias`
+  return `em ${dias} dias`
+}

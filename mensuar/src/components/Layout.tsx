@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useEffect, type ReactNode } from 'react'
 import { Icone } from './Icone'
 import { cx } from './ui'
 import { ir, useApp } from '../lib/store'
@@ -18,24 +18,25 @@ export function ajustesUrgentes(lista: Ajuste[], hoje: string) {
 }
 
 export function Layout({ rota, children }: { rota: string; children: ReactNode }) {
-  const { usuario, admin, ajustesAbertos, hoje } = useApp()
+  const { usuario, admin, ajustesAbertos, hoje, contadores } = useApp()
   const urgentes = ajustesUrgentes(ajustesAbertos, hoje)
   const raiz = rota.split('/')[0]
+  const lemb = contadores.lembretes + contadores.aniversarios
 
   const itens: Item[] = admin
     ? [
         { rota: 'inicio', rotulo: 'Início', icone: 'inicio' },
-        { rota: 'clientes', rotulo: 'Clientes', icone: 'clientes' },
+        { rota: 'lembretes', rotulo: 'Lembretes', icone: 'sino', badge: lemb },
         { rota: 'nova-venda', rotulo: 'Venda', icone: 'plus', destaque: true },
         { rota: 'ajustes', rotulo: 'Ajustes', icone: 'tesoura', badge: urgentes },
-        { rota: 'mais', rotulo: 'Mais', icone: 'mais' },
+        { rota: 'mais', rotulo: 'Mais', icone: 'mais', badge: contadores.delta_pedidos },
       ]
     : [
         { rota: 'inicio', rotulo: 'Início', icone: 'inicio' },
         { rota: 'clientes', rotulo: 'Clientes', icone: 'clientes' },
-        { rota: 'vendas', rotulo: 'Vendas', icone: 'recibo' },
-        { rota: 'ajustes', rotulo: 'Ajustes', icone: 'tesoura', badge: urgentes },
-        { rota: 'conta', rotulo: 'Conta', icone: 'usuario' },
+        { rota: 'lembretes', rotulo: 'Lembretes', icone: 'sino', badge: lemb },
+        { rota: 'delta', rotulo: 'Delta', icone: 'dinheiro' },
+        { rota: 'mais', rotulo: 'Mais', icone: 'mais', badge: urgentes },
       ]
 
   const lateral: Item[] = admin
@@ -44,15 +45,41 @@ export function Layout({ rota, children }: { rota: string; children: ReactNode }
         { rota: 'nova-venda', rotulo: 'Nova venda', icone: 'plus', destaque: true },
         { rota: 'vendas', rotulo: 'Vendas', icone: 'recibo' },
         { rota: 'clientes', rotulo: 'Clientes', icone: 'clientes' },
+        { rota: 'lembretes', rotulo: 'Lembretes', icone: 'sino', badge: contadores.lembretes },
+        { rota: 'aniversarios', rotulo: 'Aniversários', icone: 'bolo', badge: contadores.aniversarios },
         { rota: 'ajustes', rotulo: 'Ajustes', icone: 'tesoura', badge: urgentes },
+        { rota: 'cashback', rotulo: 'Cashback', icone: 'cupom' },
+        { rota: 'delta', rotulo: 'Delta', icone: 'dinheiro', badge: contadores.delta_pedidos },
         { rota: 'metas', rotulo: 'Metas', icone: 'alvo' },
         { rota: 'equipe', rotulo: 'Equipe', icone: 'equipe' },
         { rota: 'produtos', rotulo: 'Produtos', icone: 'caixa' },
+        { rota: 'config', rotulo: 'Configurações', icone: 'config' },
         { rota: 'conta', rotulo: 'Minha conta', icone: 'usuario' },
       ]
-    : itens
+    : [
+        { rota: 'inicio', rotulo: 'Início', icone: 'inicio' },
+        { rota: 'clientes', rotulo: 'Clientes', icone: 'clientes' },
+        { rota: 'lembretes', rotulo: 'Lembretes', icone: 'sino', badge: contadores.lembretes },
+        { rota: 'aniversarios', rotulo: 'Aniversários', icone: 'bolo', badge: contadores.aniversarios },
+        { rota: 'vendas', rotulo: 'Minhas vendas', icone: 'recibo' },
+        { rota: 'ajustes', rotulo: 'Ajustes', icone: 'tesoura', badge: urgentes },
+        { rota: 'cashback', rotulo: 'Cashback', icone: 'cupom' },
+        { rota: 'delta', rotulo: 'Delta', icone: 'dinheiro' },
+        { rota: 'conta', rotulo: 'Minha conta', icone: 'usuario' },
+      ]
 
-  const ativo = (r: string) => r === raiz || (r === 'mais' && ['mais', 'vendas', 'metas', 'equipe', 'produtos', 'conta'].includes(raiz))
+  const noMenu = new Set(itens.map((i) => i.rota))
+  const ativo = (r: string) =>
+    r === raiz || (r === 'lembretes' && raiz === 'aniversarios' && !noMenu.has('aniversarios')) || (r === 'mais' && !noMenu.has(raiz) && raiz !== 'aniversarios')
+
+  // Número na aba do navegador / ícone do app
+  useEffect(() => {
+    const n = lemb + (admin ? contadores.delta_pedidos : 0)
+    document.title = n ? `(${n}) Mens Wear` : 'Mens Wear'
+    const nav = navigator as Navigator & { setAppBadge?: (n?: number) => Promise<void>; clearAppBadge?: () => Promise<void> }
+    if (n && nav.setAppBadge) nav.setAppBadge(n).catch(() => {})
+    else if (!n && nav.clearAppBadge) nav.clearAppBadge().catch(() => {})
+  }, [lemb, admin, contadores.delta_pedidos])
 
   return (
     <div className="app">

@@ -36,6 +36,10 @@ export interface Cliente {
   tam_paleto: string | null
   observacoes: string | null
   criado_em: string
+  nasc_dia: number | null
+  nasc_mes: number | null
+  nasc_ano: number | null
+  cashback?: number
   qtd_compras?: number
   total_compras?: number
   ultima_compra?: string | null
@@ -69,6 +73,10 @@ export interface Venda {
   cliente_whatsapp: string | null
   itens: ItemVenda[]
   ajustes: number
+  cashback_usado: number
+  cupons_usados: { codigo: string; valor: number; abatido: number | null }[]
+  cupons_gerados: Cupom[]
+  delta_elegivel: boolean
 }
 
 export type StatusAjuste = 'aguardando' | 'alfaiate' | 'pronto' | 'entregue' | 'cancelado'
@@ -159,4 +167,168 @@ export interface DadosBase {
   hoje: string
   vendedores: Vendedor[]
   produtos: Produto[]
+  config: Config
+}
+
+// ---------------------------------------------------------------- Fidelidade (v2)
+export type TipoLembrete = 'agradecimento' | 'oferta' | 'chopp' | 'cashback'
+export type TipoMensagem = TipoLembrete | 'cupom' | 'aniversario' | 'aniversario_atrasado'
+
+export interface Config {
+  cashback_ativo: boolean
+  cashback_pct: number
+  cashback_min_pago_pct: number
+  cashback_validade_dias: number
+  delta_pct: number
+  delta_formas: string[]
+  delta_fotos_dias: number
+  lembretes: Record<TipoLembrete, { ativo: boolean; dias: number }>
+  lembretes_atraso_max: number
+  aniversario_antecedencia: number
+  mensagens: Partial<Record<TipoMensagem, string>>
+}
+
+export interface Cupom {
+  id: string
+  codigo: string
+  cliente_id: string
+  valor: number
+  origem: 'venda' | 'saldo' | 'estorno'
+  pct: number | null
+  base: number | null
+  status: 'ativo' | 'usado' | 'cancelado'
+  situacao: 'ativo' | 'usado' | 'cancelado' | 'expirado'
+  expira_em: string | null
+  criado_em: string
+  enviado_em: string | null
+  usado_em: string | null
+  valor_abatido: number | null
+  cancelado_em: string | null
+  motivo: string | null
+  venda_origem_id: string | null
+  venda_origem_numero: number | null
+  venda_origem_data: string | null
+  venda_uso_id: string | null
+  venda_uso_numero: number | null
+  cliente_nome?: string
+  cliente_whatsapp?: string | null
+  vendedor_nome?: string | null
+}
+
+export interface CashbackCliente {
+  valor: number
+  qtd: number
+  codigos: string[]
+  expira_em: string | null
+}
+
+export interface CupomConsulta extends Cupom {
+  cliente: Cliente & { vendedor_nome: string | null }
+  cliente_cashback: CashbackCliente
+}
+
+export interface Lembrete {
+  tipo: TipoLembrete
+  dias: number
+  venda_id: string
+  venda_numero: number
+  venda_data: string
+  devido: string
+  total: number
+  cliente_id: string
+  cliente_nome: string
+  cliente_whatsapp: string
+  vendedor_id: string
+  vendedor_nome: string
+  feito: 'enviado' | 'pulado' | null
+  feito_em: string | null
+  produtos: string[]
+  cashback: CashbackCliente | null
+}
+
+export interface Aniversario {
+  cliente_id: string
+  nome: string
+  whatsapp: string | null
+  nasc_dia: number
+  nasc_mes: number
+  nasc_ano: number | null
+  data: string
+  idade: number | null
+  vendedor_id: string | null
+  vendedor_nome: string | null
+  feito: 'enviado' | 'pulado' | null
+  feito_em: string | null
+  cashback: number
+  ultima_compra: string | null
+  total_compras: number
+}
+
+export interface Contadores {
+  lembretes: number
+  aniversarios: number
+  delta_pedidos: number
+  delta_saldo: number
+}
+
+export interface DeltaLanc {
+  id: string
+  numero: number
+  vendedor_id: string
+  venda_id: string | null
+  venda_numero: number | null
+  venda_criada_em: string | null
+  forma_pagamento: string | null
+  data_venda: string
+  cliente_nome: string | null
+  valor_venda: number
+  pct: number
+  valor_delta: number
+  obs: string | null
+  status: 'acumulando' | 'solicitado' | 'pago' | 'recusado'
+  solicitacao_id: string | null
+  motivo_recusa: string | null
+  criado_em: string
+  fotos_apagadas_em: string | null
+  arquivos: { tipo: 'comprovante' | 'boleta'; mime: string; tamanho: number }[]
+}
+
+export interface DeltaSol {
+  id: string
+  numero: number
+  vendedor_id: string
+  vendedor_nome: string
+  status: 'pendente' | 'pago' | 'recusado' | 'cancelado'
+  valor_solicitado: number
+  valor_pago: number | null
+  qtd: number
+  periodo_de: string | null
+  periodo_ate: string | null
+  obs_vendedor: string | null
+  obs_admin: string | null
+  criado_em: string
+  decidido_em: string | null
+  decidido_por_nome: string | null
+  lancamentos: DeltaLanc[] | null
+}
+
+export interface DeltaPainel {
+  vendedor: { id: string; nome: string; vende: boolean }
+  pct: number
+  formas: string[]
+  saldo: { valor: number; vendas: number; qtd: number; desde: string | null; ate: string | null }
+  lancamentos: DeltaLanc[]
+  recusados: DeltaLanc[]
+  pendente: DeltaSol | null
+  historico: DeltaSol[]
+  pago_ano: number
+  elegiveis: { id: string; numero: number; data: string; criado_em: string; total: number; forma_pagamento: string; cliente_nome: string | null; resumo: string | null }[]
+}
+
+export interface DeltaAdmin {
+  pct: number
+  formas: string[]
+  vendedores: { id: string; nome: string; ativo: boolean; acumulado: number; qtd: number; pendente: DeltaSol | null; pago_mes: number; pago_ano: number }[]
+  pendentes: DeltaSol[]
+  historico: DeltaSol[]
 }
