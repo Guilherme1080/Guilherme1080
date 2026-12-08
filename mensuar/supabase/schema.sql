@@ -356,10 +356,10 @@ language sql immutable as $$
     'cashback_ativo', true,
     'cashback_pct', 10,                 -- % da compra que volta como cashback
     'cashback_min_pago_pct', 63,        -- na próxima compra o cliente paga no mínimo 63% (cashback cobre até 37%)
-    'cashback_validade_dias', 90,       -- 0 = não vence
+    'cashback_validade_dias', 45,       -- 0 = não vence
     'delta_pct', 3,                     -- % do vendedor nas vendas elegíveis
     'delta_formas', jsonb_build_array('Pix'),
-    'delta_fotos_dias', 60,             -- fotos de deltas pagos são apagadas depois de N dias
+    'delta_fotos_dias', 20,             -- fotos de deltas pagos são apagadas depois de N dias
     'lembretes', jsonb_build_object(
       'agradecimento', jsonb_build_object('ativo', true, 'dias', 4),
       'oferta',        jsonb_build_object('ativo', true, 'dias', 15),
@@ -749,8 +749,8 @@ begin
     end if;
   end if;
 
-  -- Cashback desta compra (sobre o valor pago)
-  if v_cli.id is not null and coalesce((cfg->>'cashback_ativo')::boolean, true) and v_total > 0 then
+  -- Cashback desta compra (sobre o valor pago). Compra que usou cashback não gera cashback novo.
+  if v_cli.id is not null and coalesce((cfg->>'cashback_ativo')::boolean, true) and v_total > 0 and v_cb = 0 then
     v_pct := coalesce((cfg->>'cashback_pct')::numeric, 0);
     v_valor_cb := round(v_total * v_pct / 100, 2);
     v_validade := coalesce((cfg->>'cashback_validade_dias')::int, 0);
@@ -1369,7 +1369,7 @@ create or replace function public.listar_cashback(p_token text, p_filtros jsonb)
 language plpgsql security definer set search_path = app, public, extensions, pg_temp as $$
 declare u app.usuarios; v_sit text; v_busca text; v_dig text; v_hoje date := app.hoje(); v_ini date; v_admin boolean;
 begin
-  u := app.usuario_da_sessao(p_token);
+  u := app.exigir_admin(p_token);  -- só a loja vê a lista
   v_admin := u.papel = 'admin';
   p_filtros := coalesce(p_filtros, '{}'::jsonb);
   v_sit := coalesce(nullif(p_filtros->>'situacao', ''), 'ativo');
@@ -1546,7 +1546,7 @@ create or replace function public.listar_aniversarios(p_token text, p_dias int) 
 language plpgsql security definer set search_path = app, public, extensions, pg_temp as $$
 declare u app.usuarios; v_hoje date := app.hoje(); v_dias int; v_admin boolean;
 begin
-  u := app.usuario_da_sessao(p_token);
+  u := app.exigir_admin(p_token);  -- só a loja vê a lista
   v_admin := u.papel = 'admin';
   v_dias := least(greatest(coalesce(p_dias, 30), 0), 360);
   return jsonb_build_object(
@@ -1600,7 +1600,7 @@ begin
   v_atraso := coalesce((app.cfg()->>'lembretes_atraso_max')::int, 10);
   return jsonb_build_object(
     'lembretes', (select count(*) from app.lembretes_calc(v_admin, u.id, v_hoje - v_atraso, v_hoje) where feito is null),
-    'aniversarios', (select count(*) from app.aniversarios_calc(v_admin, u.id, v_hoje - 3, v_hoje) where feito is null),
+    'aniversarios', case when v_admin then (select count(*) from app.aniversarios_calc(true, u.id, v_hoje - 3, v_hoje) where feito is null) else 0 end,
     'delta_pedidos', case when v_admin then (select count(*) from app.delta_solicitacoes where status = 'pendente') else 0 end,
     'delta_saldo', (select coalesce(sum(valor_delta), 0) from app.delta_lancamentos where vendedor_id = u.id and status = 'acumulando'));
 end $$;
@@ -1636,7 +1636,7 @@ $$;
 -- Apaga as fotos de deltas já pagos/recusados depois do prazo configurado.
 create or replace function app.delta_limpar_fotos() returns void
 language plpgsql as $$
-declare v_dias int := coalesce((app.cfg()->>'delta_fotos_dias')::int, 60);
+declare v_dias int := coalesce((app.cfg()->>'delta_fotos_dias')::int, 20);
 begin
   with alvo as (
     update app.delta_lancamentos l set fotos_apagadas_em = now()

@@ -74,7 +74,7 @@ export function Configuracoes() {
         <Alternar ligado={c.cashback_ativo} onChange={(v) => up({ cashback_ativo: v })} rotulo="Gerar cashback nas vendas"
           sub={c.cashback_ativo ? 'Cada venda com cliente gera um cupom' : 'Desligado: vendas novas não geram cupom (os já emitidos continuam valendo)'} />
         <div className="grade-2">
-          <Campo rotulo="Cashback por compra" dica="% do valor pago que volta">
+          <Campo rotulo="Cashback por compra" dica="% do valor pago que volta (compra que usa cashback não gera)">
             <Numero valor={c.cashback_pct} onChange={(n) => up({ cashback_pct: n })} sufixo="%" passo={0.5} />
           </Campo>
           <Campo rotulo="Cliente paga no mínimo" dica={`O cashback cobre até ${lim.toLocaleString('pt-BR')}%`}>

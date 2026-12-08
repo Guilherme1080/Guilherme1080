@@ -19,8 +19,8 @@ export const INFO_LEMBRETE: Record<TipoLembrete, { rotulo: string; icone: string
 type Aba = 'pos' | 'aniv'
 
 export function Lembretes({ aba: abaInicial = 'pos' }: { aba?: Aba }) {
-  const { contadores } = useApp()
-  const [aba, setAba] = useState<Aba>(abaInicial)
+  const { contadores, admin } = useApp()
+  const [aba, setAba] = useState<Aba>(admin ? abaInicial : 'pos')
   const trocar = (a: Aba) => {
     setAba(a)
     ir(a === 'aniv' ? 'aniversarios' : 'lembretes')
@@ -28,14 +28,14 @@ export function Lembretes({ aba: abaInicial = 'pos' }: { aba?: Aba }) {
   return (
     <div className="pagina">
       <Cabecalho titulo={aba === 'aniv' ? 'Aniversários' : 'Lembretes'} sub="Mensagens prontas para manter o cliente perto da loja" />
-      <Segmentos
+      {admin && <Segmentos
         opcoes={[
           { v: 'pos', r: <>Pós-venda {contadores.lembretes > 0 && <b className="seg-badge">{contadores.lembretes}</b>}</> },
           { v: 'aniv', r: <>Aniversários {contadores.aniversarios > 0 && <b className="seg-badge">{contadores.aniversarios}</b>}</> },
         ]}
         valor={aba}
         onChange={trocar}
-      />
+      />}
       {aba === 'pos' ? <PosVenda /> : <Aniversarios />}
     </div>
   )

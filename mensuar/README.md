@@ -5,7 +5,8 @@ Feito para celular primeiro (funciona também no computador e pode ser instalado
 
 ## Perfis
 - **Administrador** (login da loja): registra vendas, cadastra clientes, metas, equipe e produtos, acompanha os ajustes e vê todos os painéis e rankings.
-- **Vendedor** (Gabriel, Guilherme, Juan, Safyra): vê a própria meta (do mês e do dia), ranking, seus clientes (com botão de WhatsApp), suas vendas e os ajustes dos seus clientes.
+- **Vendedor** (Gabriel, Guilherme, Juan, Safyra): vê a própria meta (do mês e do dia), ranking, seus clientes (com cashback e próximos aniversários), suas vendas, os ajustes dos seus clientes, os lembretes pós-venda e a guelta. As abas Aniversários e Cashback são só da loja.
+- No Início do administrador os valores de venda ficam **escondidos** até tocar no olhinho (o aparelho fica à vista dos clientes).
 
 ## Fidelidade (v2)
 - **Aniversários**: data de nascimento no cadastro (ano opcional). A aba *Aniversários* mostra quem faz
@@ -16,10 +17,11 @@ Feito para celular primeiro (funciona também no computador e pode ser instalado
   compra anterior somem.
 - **Cashback**: 10% de cada compra vira um cupom de uso único (código `MW…`). Na próxima compra o
   cliente paga no mínimo 63% (o cashback cobre até 37%). O que sobrar do cupom vira um cupom novo.
+  O cupom vale 45 dias. A compra em que o cliente usa cashback não gera cashback novo.
   Cancelar uma venda devolve o cashback usado e anula o gerado.
 - **Guelta**: 3% do vendedor nas vendas no Pix sem desconto e sem cashback. O vendedor lança com foto do
   comprovante e da boleta e pede o pagamento; o administrador confere, recusa o que não estiver certo
-  e autoriza. As fotos são apagadas 60 dias depois da decisão.
+  e autoriza. As fotos são apagadas 20 dias depois da decisão.
 - Tudo isso (percentuais, prazos, formas de pagamento e textos das mensagens) se ajusta em
   *Mais › Configurações*. Os números vermelhos no menu mostram o que falta fazer hoje.
 

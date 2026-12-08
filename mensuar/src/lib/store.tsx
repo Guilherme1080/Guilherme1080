@@ -52,10 +52,10 @@ export const CONFIG_PADRAO: Config = {
   cashback_ativo: true,
   cashback_pct: 10,
   cashback_min_pago_pct: 63,
-  cashback_validade_dias: 90,
+  cashback_validade_dias: 45,
   delta_pct: 3,
   delta_formas: ['Pix'],
-  delta_fotos_dias: 60,
+  delta_fotos_dias: 20,
   lembretes: {
     agradecimento: { ativo: true, dias: 4 },
     oferta: { ativo: true, dias: 15 },

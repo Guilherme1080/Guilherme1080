@@ -98,7 +98,7 @@ export function NovaVenda() {
   const total = Math.round((base - cbUsado) * 100) / 100
   const clienteId = f.modoCli === 'existente' ? f.cliente?.id : null
   const temCliente = (f.modoCli === 'existente' && !!f.cliente) || f.modoCli === 'novo'
-  const cbGanho = temCliente && config.cashback_ativo ? Math.round(total * config.cashback_pct) / 100 : 0
+  const cbGanho = temCliente && config.cashback_ativo && cbUsado === 0 ? Math.round(total * config.cashback_pct) / 100 : 0
   const deltaElegivel = !!f.forma && config.delta_formas.includes(f.forma) && desconto === 0 && cbUsado === 0 && total > 0
   const pecas = f.itens.reduce((s, i) => s + i.quantidade, 0)
 
@@ -331,6 +331,7 @@ export function NovaVenda() {
           {cbUsado > 0 && <div className="totais-cb"><span>Cashback</span><span>− {dinheiro(cbUsado)}</span></div>}
           <div className="totais-total"><span>{cbUsado > 0 ? 'Cliente paga' : 'Total'}</span><strong>{dinheiro(total)}</strong></div>
         </div>
+        {cbUsado > 0 && <p className="muted mini"><Icone nome="presente" tam={13} /> Compra paga com cashback não gera cashback novo.</p>}
         {cbGanho > 0 && <p className="muted mini"><Icone nome="presente" tam={13} /> Com esta compra o cliente ganha <b>{dinheiro(cbGanho)}</b> de cashback ({config.cashback_pct}%).</p>}
         {deltaElegivel && <p className="muted mini"><Icone nome="dinheiro" tam={13} /> Venda no {f.forma} sem desconto: conta para a guelta do vendedor ({config.delta_pct}%).</p>}
       </Passo>

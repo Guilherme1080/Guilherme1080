@@ -710,3 +710,14 @@ input::placeholder, textarea::placeholder { color: #55555d; }
 /* menu Mais com bolinha */
 .tile-ic { position: relative; display: inline-flex; align-self: flex-start; }
 .linha-btns-dec > :first-child { flex: none; }
+
+/* Início do ADM: valores escondidos por padrão (olhinho) */
+.inicio-acoes { display: flex; align-items: center; gap: 8px; }
+.btn-olho { width: 44px; height: 44px; flex: none; display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 12px; border: 1px solid var(--borda2); background: var(--sup); color: var(--texto2, #c9ced6); cursor: pointer; }
+.btn-olho:active { transform: scale(0.96); }
+.btn-olho-on { background: var(--sup2); color: #fff; }
+.card-oculto { display: flex; flex-direction: column; align-items: flex-start; text-align: left; width: 100%;
+  font: inherit; color: inherit; cursor: pointer; }
+.card-oculto .valor-g { letter-spacing: 0.08em; }
+.card-oculto .muted { display: inline-flex; align-items: center; gap: 6px; }

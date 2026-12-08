@@ -22,7 +22,7 @@ function Rotas() {
   if (carregando && !vendedores.length) return <div className="tela-cheia"><Carregando texto="Abrindo o sistema…" /></div>
 
   const [raiz, param] = rota.split('/')
-  const soAdmin = ['nova-venda', 'metas', 'equipe', 'produtos', 'config']
+  const soAdmin = ['nova-venda', 'metas', 'equipe', 'produtos', 'config', 'aniversarios', 'cashback']
   let pagina: JSX.Element
   if (soAdmin.includes(raiz) && !admin) pagina = <Inicio />
   else switch (raiz) {

@@ -177,6 +177,7 @@ function ComoFunciona() {
         <li>O cupom é enviado pelo WhatsApp (botão logo depois da venda, ou aqui).</li>
         <li>Na próxima compra o cliente informa o código. O cashback paga <b>no máximo {lim.toLocaleString('pt-BR')}%</b> — ele paga pelo menos {config.cashback_min_pago_pct.toLocaleString('pt-BR')}% do valor. Ninguém leva peça de graça.</li>
         <li>Usou, o código é <b>cortado</b> e não vale mais. Se sobrar saldo, vira um cupom novo automaticamente. Também dá para não usar e ir acumulando.</li>
+        <li>A compra em que o cliente usa o cashback <b>não gera cashback novo</b>. Ele volta a ganhar na compra seguinte, paga sem cashback.</li>
       </ol>
       <p className="muted mini">
         Exemplo: compra de {dinheiro(ex1)} gera {dinheiro(gera)}. Numa compra seguinte de {dinheiro(ex2)}, o cashback abate {dinheiro(usa)}

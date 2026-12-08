@@ -9,6 +9,8 @@ import { Icone } from '../components/Icone'
 export function Inicio() {
   const { usuario, admin, hoje } = useApp()
   const [am, setAm] = useState({ ano: +hoje.slice(0, 4), mes: +hoje.slice(5, 7) })
+  // Valores da loja começam escondidos (o celular/computador fica no balcão, à vista dos clientes)
+  const [ver, setVer] = useState(false)
   const { dados, erro, carregando, recarregar } = useDados(
     () => rpc<Painel>('painel', { p_ano: am.ano, p_mes: am.mes }),
     [am.ano, am.mes],
@@ -27,7 +29,15 @@ export function Inicio() {
           <p className="muted">{saudacao},</p>
           <h1>{admin ? 'Loja Mens Wear' : primeiroNome(usuario?.nome)}</h1>
         </div>
-        <NavMes ano={am.ano} mes={am.mes} onChange={(ano, mes) => setAm({ ano, mes })} />
+        <div className="inicio-acoes">
+          {(!admin || ver) && <NavMes ano={am.ano} mes={am.mes} onChange={(ano, mes) => setAm({ ano, mes })} />}
+          {admin && (
+            <button type="button" className={cx('btn-olho', ver && 'btn-olho-on')} onClick={() => setVer(!ver)}
+              aria-label={ver ? 'Esconder valores' : 'Mostrar valores'} title={ver ? 'Esconder valores' : 'Mostrar valores'}>
+              <Icone nome={ver ? 'olhoFechado' : 'olho'} tam={20} />
+            </button>
+          )}
+        </div>
       </div>
 
       {carregando && !dados ? (
@@ -35,14 +45,14 @@ export function Inicio() {
       ) : erro && !dados ? (
         <Erro msg={erro} tentar={() => recarregar()} />
       ) : dados ? (
-        admin ? <PainelAdmin p={dados} /> : <PainelVendedor p={dados} />
+        admin ? <PainelAdmin p={dados} ver={ver} mostrar={() => setVer(true)} /> : <PainelVendedor p={dados} />
       ) : null}
     </div>
   )
 }
 
 // =====================================================================  ADMIN
-function PainelAdmin({ p }: { p: Painel }) {
+function PainelAdmin({ p, ver, mostrar }: { p: Painel; ver: boolean; mostrar: () => void }) {
   const { loja, periodo } = p
   const m = calcularMeta({ meta: loja.meta, vendidoMes: loja.vendido_mes, vendidoAntesHoje: loja.vendido_antes_hoje, vendidoHoje: loja.vendido_hoje, periodo })
   const ticket = loja.qtd_mes ? loja.vendido_mes / loja.qtd_mes : 0
@@ -50,13 +60,21 @@ function PainelAdmin({ p }: { p: Painel }) {
 
   return (
     <>
-      {m.mesAtual && (
+      {(m.mesAtual || !ver) && (
         <div className="grade-2 hoje-cards">
-          <Card className="card-hoje">
-            <span className="stat-rot">Vendido hoje</span>
-            <strong className="valor-g">{dinheiro(loja.vendido_hoje)}</strong>
-            <span className="muted">{loja.qtd_hoje} {loja.qtd_hoje === 1 ? 'venda' : 'vendas'}</span>
-          </Card>
+          {ver ? (
+            <Card className="card-hoje">
+              <span className="stat-rot">Vendido hoje</span>
+              <strong className="valor-g">{dinheiro(loja.vendido_hoje)}</strong>
+              <span className="muted">{loja.qtd_hoje} {loja.qtd_hoje === 1 ? 'venda' : 'vendas'}</span>
+            </Card>
+          ) : (
+            <button type="button" className="card card-hoje card-oculto" onClick={mostrar}>
+              <span className="stat-rot">Vendas da loja</span>
+              <strong className="valor-g">R$ •••••</strong>
+              <span className="muted"><Icone nome="olho" tam={14} /> Toque para ver</span>
+            </button>
+          )}
           <Botao variante="primario" tam="g" icone="plus" className="btn-nova-venda" onClick={() => ir('nova-venda')}>
             Nova venda
           </Botao>
@@ -66,6 +84,7 @@ function PainelAdmin({ p }: { p: Painel }) {
       <ParaHoje />
       <AlertasAjustes ajustes={p.ajustes} hoje={periodo.hoje} />
 
+      {ver && <>
       <MetaCard titulo={`Meta da loja · ${mesNome(periodo.ano, periodo.mes)}`} meta={loja.meta} vendido={loja.vendido_mes} m={m} periodo={periodo}
         vendidoHoje={loja.vendido_hoje} semMeta={<>Cadastre as metas em <a href="#/metas">Metas</a>.</>}
         nota={!loja.meta_definida && loja.meta > 0 ? 'Meta da loja = soma das metas dos vendedores' : undefined} />
@@ -99,6 +118,7 @@ function PainelAdmin({ p }: { p: Painel }) {
       </div>
 
       <UltimasVendas p={p} />
+      </>}
     </>
   )
 }
@@ -375,7 +395,7 @@ function ParaHoje() {
   const { admin, contadores } = useApp()
   const itens = [
     { n: contadores.lembretes, txt: contadores.lembretes === 1 ? 'mensagem pós-venda para mandar' : 'mensagens pós-venda para mandar', cor: 'alerta', ic: 'whatsapp', href: '#/lembretes' },
-    { n: contadores.aniversarios, txt: contadores.aniversarios === 1 ? 'aniversariante para dar parabéns' : 'aniversariantes para dar parabéns', cor: 'info', ic: 'bolo', href: '#/aniversarios' },
+    ...(admin ? [{ n: contadores.aniversarios, txt: contadores.aniversarios === 1 ? 'aniversariante para dar parabéns' : 'aniversariantes para dar parabéns', cor: 'info', ic: 'bolo', href: '#/aniversarios' }] : []),
     ...(admin ? [{ n: contadores.delta_pedidos, txt: contadores.delta_pedidos === 1 ? 'pedido de guelta para aprovar' : 'pedidos de guelta para aprovar', cor: 'ok', ic: 'dinheiro', href: '#/delta' }] : []),
   ].filter((i) => i.n > 0)
   if (!itens.length && (admin || !contadores.delta_saldo)) return null

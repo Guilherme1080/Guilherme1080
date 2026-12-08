@@ -28,8 +28,6 @@ export function Mais() {
     : [
         { rota: 'vendas', icone: 'recibo', titulo: 'Minhas vendas', sub: 'Histórico do mês' },
         { rota: 'ajustes', icone: 'tesoura', titulo: 'Ajustes', sub: 'Alfaiataria dos seus clientes', badge: urgentes },
-        { rota: 'aniversarios', icone: 'bolo', titulo: 'Aniversários', sub: 'Parabéns no dia certo', badge: contadores.aniversarios },
-        { rota: 'cashback', icone: 'cupom', titulo: 'Cashback', sub: 'Cupons dos seus clientes' },
         { rota: 'conta', icone: 'usuario', titulo: 'Minha conta', sub: usuario?.nome },
       ]
   return (

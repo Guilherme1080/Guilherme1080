@@ -21,7 +21,7 @@ export function Layout({ rota, children }: { rota: string; children: ReactNode }
   const { usuario, admin, ajustesAbertos, hoje, contadores } = useApp()
   const urgentes = ajustesUrgentes(ajustesAbertos, hoje)
   const raiz = rota.split('/')[0]
-  const lemb = contadores.lembretes + contadores.aniversarios
+  const lemb = contadores.lembretes + (admin ? contadores.aniversarios : 0)
 
   const itens: Item[] = admin
     ? [
@@ -60,10 +60,8 @@ export function Layout({ rota, children }: { rota: string; children: ReactNode }
         { rota: 'inicio', rotulo: 'Início', icone: 'inicio' },
         { rota: 'clientes', rotulo: 'Clientes', icone: 'clientes' },
         { rota: 'lembretes', rotulo: 'Lembretes', icone: 'sino', badge: contadores.lembretes },
-        { rota: 'aniversarios', rotulo: 'Aniversários', icone: 'bolo', badge: contadores.aniversarios },
         { rota: 'vendas', rotulo: 'Minhas vendas', icone: 'recibo' },
         { rota: 'ajustes', rotulo: 'Ajustes', icone: 'tesoura', badge: urgentes },
-        { rota: 'cashback', rotulo: 'Cashback', icone: 'cupom' },
         { rota: 'delta', rotulo: 'Guelta', icone: 'dinheiro' },
         { rota: 'conta', rotulo: 'Minha conta', icone: 'usuario' },
       ]
