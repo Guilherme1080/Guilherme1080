@@ -4,13 +4,15 @@ import { ir, useApp, useDados, useToast } from '../lib/store'
 import { dataBR, diffDias, dinheiro, dinheiroCurto, foneBR, foneValido, lerNascimento, mascaraFone, mascaraNascimento, proximoAniversario, quandoAniversario, relativo, textoNascimento } from '../lib/format'
 import { msgCashbackLembrete } from '../lib/mensagens'
 import { linkWhatsApp, msgContato } from '../lib/whatsapp'
-import type { Ajuste, CashbackCliente, Cliente, Cupom, Venda } from '../lib/types'
+import type { Ajuste, CashbackCliente, Cliente, Cupom, Troca, Venda } from '../lib/types'
 import { Botao, Busca, Cabecalho, Campo, Card, Carregando, Chips, Erro, Folha, LinkWhats, Selo, Stat, Vazio, useConfirmar } from '../components/ui'
 import { Icone } from '../components/Icone'
 import { CardAjuste } from './Ajustes'
 import { CardVenda } from './Vendas'
 import { CardCupom } from './Cashback'
 import { EnviarMensagem } from '../components/Mensagem'
+import { CardTroca } from './Trocas'
+import { CamposTamanho } from './NovaVenda'
 
 type Ordem = 'recentes' | 'valor' | 'sumidos' | 'cashback' | 'aniversario' | 'nome'
 
@@ -94,13 +96,14 @@ export function ClienteDetalhe({ id }: { id: string }) {
   const confirmar = useConfirmar()
   const [editar, setEditar] = useState(false)
   const { dados, erro, carregando, recarregar } = useDados(
-    () => rpc<{ cliente: Cliente & { vendedor_nome: string | null }; vendas: Venda[]; ajustes: Ajuste[]; cashback: CashbackCliente & { recebido: number; usado: number; cupons: Cupom[] } }>('cliente_detalhe', { p_id: id }),
+    () => rpc<{ cliente: Cliente & { vendedor_nome: string | null }; vendas: Venda[]; ajustes: Ajuste[]; trocas: Troca[]; cashback: CashbackCliente & { recebido: number; usado: number; cupons: Cupom[] } }>('cliente_detalhe', { p_id: id }),
     [id],
   )
   if (carregando && !dados) return <div className="pagina"><Carregando /></div>
   if (erro && !dados) return <div className="pagina"><Cabecalho titulo="Cliente" voltar={() => history.back()} /><Erro msg={erro} tentar={() => recarregar()} /></div>
   if (!dados) return null
   const { cliente: c, vendas, ajustes, cashback } = dados
+  const trocas = dados.trocas || []
   const aniv = proximoAniversario(c.nasc_dia, c.nasc_mes, hoje)
   const validas = vendas.filter((v) => !v.cancelada)
   const total = validas.reduce((s, v) => s + v.total, 0)
@@ -134,11 +137,12 @@ export function ClienteDetalhe({ id }: { id: string }) {
             <LinkWhats href={linkWhatsApp(c.whatsapp, msgContato(c.nome, admin ? 'a equipe' : usuario?.nome || ''))}>WhatsApp</LinkWhats>
           </div>
         </div>
-        {(c.tam_camisa || c.tam_calca || c.tam_paleto) && (
+        {(c.tam_camisa || c.tam_calca || c.tam_paleto || c.tam_sapato) && (
           <div className="tamanhos">
             {c.tam_camisa && <span><small className="muted">Camisa</small><b>{c.tam_camisa}</b></span>}
             {c.tam_calca && <span><small className="muted">Calça</small><b>{c.tam_calca}</b></span>}
             {c.tam_paleto && <span><small className="muted">Paletó</small><b>{c.tam_paleto}</b></span>}
+            {c.tam_sapato && <span><small className="muted">Sapato</small><b>{c.tam_sapato}</b></span>}
           </div>
         )}
         {c.observacoes && <p className="obs">{c.observacoes}</p>}
@@ -168,6 +172,20 @@ export function ClienteDetalhe({ id }: { id: string }) {
         </>
       )}
 
+      {(trocas.length > 0 || admin) && (
+        <>
+          <div className="secao-cab">
+            <h2 className="secao-tit">Trocas</h2>
+            {admin && <Botao tam="p" icone="atualizar" onClick={() => ir(`nova-troca/${c.id}`)}>Registrar troca</Botao>}
+          </div>
+          {trocas.length === 0 ? <p className="muted mini">Nenhuma troca registrada.</p> : (
+            <div className="lista-cards">
+              {trocas.map((t) => <CardTroca key={t.id} t={t} semCliente aoMudar={() => recarregar(true)} />)}
+            </div>
+          )}
+        </>
+      )}
+
       <h2 className="secao-tit">Histórico de compras {!admin && <small className="muted">(com você)</small>}</h2>
       {vendas.length === 0 ? <p className="muted">Nenhuma compra registrada.</p> : (
         <div className="lista-cards">
@@ -188,7 +206,7 @@ export function ClienteDetalhe({ id }: { id: string }) {
 export function FormCliente({ aberta, fechar, cliente, aoSalvar }: { aberta: boolean; fechar: () => void; cliente?: Cliente; aoSalvar: (c: Cliente) => void }) {
   const { vendedores } = useApp()
   const toast = useToast()
-  const vazio = { nome: '', whatsapp: '', nasc: '', vendedor_id: '', tam_camisa: '', tam_calca: '', tam_paleto: '', observacoes: '' }
+  const vazio = { nome: '', whatsapp: '', nasc: '', vendedor_id: '', tam_camisa: '', tam_calca: '', tam_paleto: '', tam_sapato: '', observacoes: '' }
   const [f, setF] = useState(vazio)
   const [salvando, setSalvando] = useState(false)
   useEffect(() => {
@@ -196,7 +214,7 @@ export function FormCliente({ aberta, fechar, cliente, aoSalvar }: { aberta: boo
     setF(cliente ? {
       nome: cliente.nome, whatsapp: mascaraFone(cliente.whatsapp || ''), vendedor_id: cliente.vendedor_id || '',
       nasc: textoNascimento(cliente.nasc_dia, cliente.nasc_mes, cliente.nasc_ano),
-      tam_camisa: cliente.tam_camisa || '', tam_calca: cliente.tam_calca || '', tam_paleto: cliente.tam_paleto || '', observacoes: cliente.observacoes || '',
+      tam_camisa: cliente.tam_camisa || '', tam_calca: cliente.tam_calca || '', tam_paleto: cliente.tam_paleto || '', tam_sapato: cliente.tam_sapato || '', observacoes: cliente.observacoes || '',
     } : vazio)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [aberta, cliente])
@@ -236,11 +254,7 @@ export function FormCliente({ aberta, fechar, cliente, aoSalvar }: { aberta: boo
             {vendedores.map((v) => <option key={v.id} value={v.id}>{v.nome}{!v.ativo ? ' (inativo)' : ''}</option>)}
           </select>
         </Campo>
-        <div className="grade-3">
-          <Campo rotulo="Camisa"><input value={f.tam_camisa} onChange={(e) => up({ tam_camisa: e.target.value.toUpperCase() })} maxLength={10} /></Campo>
-          <Campo rotulo="Calça"><input value={f.tam_calca} onChange={(e) => up({ tam_calca: e.target.value.toUpperCase() })} maxLength={10} /></Campo>
-          <Campo rotulo="Paletó"><input value={f.tam_paleto} onChange={(e) => up({ tam_paleto: e.target.value.toUpperCase() })} maxLength={10} /></Campo>
-        </div>
+        <CamposTamanho v={f} up={up} />
         <Campo rotulo="Observações" opcional><textarea value={f.observacoes} onChange={(e) => up({ observacoes: e.target.value })} rows={3} maxLength={500} /></Campo>
       </div>
     </Folha>

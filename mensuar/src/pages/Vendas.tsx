@@ -64,7 +64,7 @@ export function Vendas() {
     const linhas = [['Numero', 'Data', 'Vendedor', 'Cliente', 'WhatsApp', 'Itens', 'Pecas', 'Subtotal', 'Desconto', 'Cashback usado', 'Total', 'Pagamento', 'Parcelas', 'Cashback gerado', 'Cupons usados', 'Cancelada', 'Observacoes']]
     lista.forEach((v) => linhas.push([
       String(v.numero), dataBR(v.data), v.vendedor_nome, v.cliente_nome || '', foneBR(v.cliente_whatsapp),
-      v.itens.map((i) => `${i.quantidade}x ${i.produto_nome}${i.tamanho ? ` (${i.tamanho})` : ''}`).join(' | '),
+      v.itens.map((i) => `${i.quantidade}x ${i.produto_nome}${i.tamanho ? ` (${i.tamanho})` : ''}${i.brinde ? ' [brinde]' : ''}`).join(' | '),
       String(v.itens.reduce((a, i) => a + i.quantidade, 0)),
       v.subtotal.toFixed(2).replace('.', ','), v.desconto.toFixed(2).replace('.', ','), Number(v.cashback_usado || 0).toFixed(2).replace('.', ','), v.total.toFixed(2).replace('.', ','),
       v.forma_pagamento, v.parcelas ? String(v.parcelas) : '',
@@ -197,7 +197,7 @@ function DetalheVenda({ v, fechar, aoMudar }: { v: Venda; fechar: () => void; ao
       </dl>
       <ul className="resumo-itens">
         {v.itens.map((i, k) => (
-          <li key={k}><span>{i.quantidade}× {i.produto_nome}{i.tamanho ? ` (${i.tamanho})` : ''}</span><span>{dinheiro(i.valor_unit * i.quantidade)}</span></li>
+          <li key={k}><span>{i.quantidade}× {i.produto_nome}{i.tamanho ? ` (${i.tamanho})` : ''}{i.brinde && <> <Selo cor="ok">brinde</Selo></>}</span><span>{i.brinde ? 'Grátis' : dinheiro(i.valor_unit * i.quantidade)}</span></li>
         ))}
         {v.desconto > 0 && <li><span>Desconto</span><span>− {dinheiro(v.desconto)}</span></li>}
         {v.cashback_usado > 0 && <li><span>Cashback ({v.cupons_usados.map((c) => c.codigo).join(', ')})</span><span>− {dinheiro(v.cashback_usado)}</span></li>}
@@ -211,6 +211,7 @@ function DetalheVenda({ v, fechar, aoMudar }: { v: Venda; fechar: () => void; ao
         </div>
       )}
       {!v.cancelada && v.delta_elegivel && <p className="muted mini"><Icone nome="dinheiro" tam={13} /> Conta para a guelta ({config.delta_pct}%): {v.forma_pagamento} sem desconto.</p>}
+      {!v.cancelada && v.abaixo_tabela && <p className="muted mini"><Icone nome="dinheiro" tam={13} /> Vendida abaixo do preço de tabela: não entra na guelta.</p>}
       {v.observacoes && <p className="obs">{v.observacoes}</p>}
       {v.ajustes > 0 && <a className="link" href="#/ajustes" onClick={fechar}><Icone nome="tesoura" tam={14} /> Ver ajustes</a>}
       {v.cliente_whatsapp && <LinkWhats href={linkWhatsApp(v.cliente_whatsapp)} bloco>Conversar no WhatsApp</LinkWhats>}

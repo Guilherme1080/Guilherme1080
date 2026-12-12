@@ -255,7 +255,67 @@ create table if not exists app.delta_arquivos (
   unique (lancamento_id, tipo)
 );
 
+-- v3: preço dos produtos, promoção leve X pague Y, brinde, sapato e trocas ----
+alter table app.produtos add column if not exists preco        numeric(12,2);   -- preço de tabela
+alter table app.produtos add column if not exists preco_minimo numeric(12,2);   -- até onde dá para negociar
+alter table app.produtos add column if not exists promo_leve   int;             -- ex.: leve 4
+alter table app.produtos add column if not exists promo_pague  int;             --        pague 3
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'produtos_promo_chk') then
+    alter table app.produtos add constraint produtos_promo_chk check (
+      (promo_leve is null and promo_pague is null)
+      or (promo_pague >= 1 and promo_leve > promo_pague and promo_leve <= 20));
+  end if;
+  if not exists (select 1 from pg_constraint where conname = 'produtos_preco_chk') then
+    alter table app.produtos add constraint produtos_preco_chk check (
+      (preco is null or preco >= 0) and (preco_minimo is null or preco_minimo >= 0));
+  end if;
+end $$;
+
+alter table app.venda_itens add column if not exists brinde boolean not null default false;  -- peça grátis da promoção
+alter table app.venda_itens add column if not exists preco_tabela numeric(12,2);   -- preço de tabela do produto no dia da venda
+alter table app.clientes    add column if not exists tam_sapato text;
+
+create table if not exists app.trocas (
+  id                  uuid primary key default gen_random_uuid(),
+  numero              bigint generated always as identity unique,
+  data                date not null,
+  vendedor_id         uuid not null references app.usuarios(id),
+  cliente_id          uuid references app.clientes(id) on delete set null,
+  cliente_nome        text,
+  venda_id            uuid references app.vendas(id) on delete set null,   -- venda de origem (opcional)
+  motivo              text,
+  valor_entrou        numeric(12,2) not null default 0,   -- peças que voltaram para a loja
+  valor_saiu          numeric(12,2) not null default 0,   -- peças que o cliente levou
+  diferenca           numeric(12,2) not null default 0,   -- saiu − entrou (+ cliente paga, − loja devolve)
+  forma               text,                                -- como a diferença foi acertada
+  parcelas            int,
+  observacoes         text,
+  cancelada           boolean not null default false,
+  cancelada_em        timestamptz,
+  motivo_cancelamento text,
+  criado_por          uuid references app.usuarios(id) on delete set null,
+  criado_em           timestamptz not null default now()
+);
+create index if not exists trocas_data_idx on app.trocas (data);
+create index if not exists trocas_cliente_idx on app.trocas (cliente_id);
+
+create table if not exists app.troca_itens (
+  id           uuid primary key default gen_random_uuid(),
+  troca_id     uuid not null references app.trocas(id) on delete cascade,
+  tipo         text not null check (tipo in ('entrou','saiu')),
+  produto_id   uuid references app.produtos(id) on delete set null,
+  produto_nome text not null,
+  tamanho      text,
+  quantidade   int not null check (quantidade > 0),
+  valor_unit   numeric(12,2) not null check (valor_unit >= 0),
+  ordem        int not null default 0
+);
+create index if not exists troca_itens_troca_idx on app.troca_itens (troca_id);
+
 -- Defesa extra: RLS ligado e sem políticas = nenhum acesso direto às tabelas.
+alter table app.trocas             enable row level security;
+alter table app.troca_itens        enable row level security;
 alter table app.config             enable row level security;
 alter table app.cashbacks          enable row level security;
 alter table app.lembretes_feitos   enable row level security;
@@ -344,9 +404,17 @@ create or replace function app.cliente_json(c app.clientes) returns jsonb
 language sql stable as $$
   select case when c.id is null then null else jsonb_build_object(
     'id', c.id, 'nome', c.nome, 'whatsapp', c.whatsapp, 'vendedor_id', c.vendedor_id,
-    'tam_camisa', c.tam_camisa, 'tam_calca', c.tam_calca, 'tam_paleto', c.tam_paleto,
+    'tam_camisa', c.tam_camisa, 'tam_calca', c.tam_calca, 'tam_paleto', c.tam_paleto, 'tam_sapato', c.tam_sapato,
     'observacoes', c.observacoes, 'criado_em', c.criado_em,
     'nasc_dia', c.nasc_dia, 'nasc_mes', c.nasc_mes, 'nasc_ano', c.nasc_ano) end
+$$;
+
+-- Guelta não aceita desconto: venda com peça abaixo do preço de tabela não entra.
+create or replace function app.venda_abaixo_tabela(p_venda uuid) returns boolean
+language sql stable as $$
+  select exists (select 1 from app.venda_itens i
+                  where i.venda_id = p_venda and not i.brinde
+                    and i.preco_tabela is not null and i.valor_unit < i.preco_tabela)
 $$;
 
 -- Configurações padrão da loja (o administrador pode mudar em Configurações).
@@ -486,11 +554,11 @@ begin
     end if;
     return r;
   end if;
-  insert into app.clientes (nome, whatsapp, vendedor_id, tam_camisa, tam_calca, tam_paleto, observacoes,
+  insert into app.clientes (nome, whatsapp, vendedor_id, tam_camisa, tam_calca, tam_paleto, tam_sapato, observacoes,
                             nasc_dia, nasc_mes, nasc_ano)
   values (v_nome, v_fone, p_vendedor,
           nullif(trim(c->>'tam_camisa'), ''), nullif(trim(c->>'tam_calca'), ''),
-          nullif(trim(c->>'tam_paleto'), ''), nullif(trim(c->>'observacoes'), ''),
+          nullif(trim(c->>'tam_paleto'), ''), nullif(trim(c->>'tam_sapato'), ''), nullif(trim(c->>'observacoes'), ''),
           n.dia, n.mes, n.ano)
   returning * into r;
   return r;
@@ -612,7 +680,8 @@ begin
     'vendedores', (select coalesce(jsonb_agg(jsonb_build_object('id', id, 'nome', nome, 'ativo', ativo) order by nome), '[]'::jsonb)
                    from app.usuarios where vende),
     'produtos', (select coalesce(jsonb_agg(jsonb_build_object('id', id, 'nome', nome, 'categoria', categoria,
-                   'ajustavel', ajustavel, 'ativo', ativo, 'ordem', ordem) order by ordem, nome), '[]'::jsonb)
+                   'ajustavel', ajustavel, 'ativo', ativo, 'ordem', ordem, 'preco', preco, 'preco_minimo', preco_minimo,
+                   'promo_leve', promo_leve, 'promo_pague', promo_pague) order by ordem, nome), '[]'::jsonb)
                  from app.produtos),
     'config', app.cfg()
   );
@@ -630,6 +699,7 @@ declare
   v_codigos text[]; v_cod text; cb app.cashbacks; v_cb_disp numeric := 0; v_cb_max numeric := 0; v_cb numeric := 0;
   v_rest numeric; v_abate numeric; v_exp date; v_exp_nulo boolean := false;
   v_saldo app.cashbacks; v_novo app.cashbacks; v_pct numeric; v_valor_cb numeric; v_validade int;
+  v_brinde boolean; pr record;
 begin
   u := app.exigir_admin(p_token);
 
@@ -645,10 +715,37 @@ begin
   end if;
   for v_item in select * from jsonb_array_elements(p_venda->'itens') loop
     v_qtd := coalesce(nullif(v_item->>'quantidade', '')::int, 1);
-    v_val := nullif(v_item->>'valor_unit', '')::numeric;
+    v_brinde := coalesce((v_item->>'brinde')::boolean, false);
+    v_val := case when v_brinde then 0 else nullif(v_item->>'valor_unit', '')::numeric end;
     if v_qtd < 1 or v_qtd > 999 then raise exception 'Quantidade inválida'; end if;
     if v_val is null or v_val < 0 then raise exception 'Informe o valor de cada peça'; end if;
+    if v_brinde and nullif(v_item->>'produto_id', '') is null then
+      raise exception 'A peça de brinde precisa ser de um produto com promoção';
+    end if;
     v_sub := v_sub + v_qtd * round(v_val, 2);
+  end loop;
+
+  -- Promoção "leve X, pague Y": confere quantas peças podem sair de brinde em cada produto.
+  -- O brinde sai com valor zero, mas conta como peça vendida (baixa de 4 peças na compra de 3).
+  for pr in
+    select p.id, p.nome, p.promo_leve, p.promo_pague,
+           sum(x.qtd) filter (where not x.brinde) as pagas, sum(x.qtd) filter (where x.brinde) as brindes
+      from (select nullif(i->>'produto_id', '')::uuid as produto_id,
+                   coalesce(nullif(i->>'quantidade', '')::int, 1) as qtd,
+                   coalesce((i->>'brinde')::boolean, false) as brinde
+              from jsonb_array_elements(p_venda->'itens') i) x
+      join app.produtos p on p.id = x.produto_id
+     group by p.id
+    having coalesce(sum(x.qtd) filter (where x.brinde), 0) > 0
+  loop
+    if pr.promo_leve is null then
+      raise exception '% não está em promoção: a peça não pode sair de brinde', pr.nome;
+    end if;
+    if pr.brindes > floor(coalesce(pr.pagas, 0)::numeric / pr.promo_pague) * (pr.promo_leve - pr.promo_pague) then
+      raise exception 'Promoção de % (leve %, pague %): com % peça(s) paga(s) o cliente ganha só % de brinde',
+        pr.nome, pr.promo_leve, pr.promo_pague, coalesce(pr.pagas, 0),
+        floor(coalesce(pr.pagas, 0)::numeric / pr.promo_pague)::int * (pr.promo_leve - pr.promo_pague);
+    end if;
   end loop;
 
   v_desc := round(coalesce(nullif(p_venda->>'desconto', '')::numeric, 0), 2);
@@ -728,9 +825,12 @@ begin
     v_prod_nome := coalesce(v_prod_nome, nullif(trim(v_item->>'produto_nome'), ''));
     if v_prod_nome is null then raise exception 'Selecione o produto de cada peça'; end if;
     v_ord := v_ord + 1;
-    insert into app.venda_itens (venda_id, produto_id, produto_nome, tamanho, quantidade, valor_unit, ordem)
+    v_brinde := coalesce((v_item->>'brinde')::boolean, false);
+    insert into app.venda_itens (venda_id, produto_id, produto_nome, tamanho, quantidade, valor_unit, ordem, brinde, preco_tabela)
     values (v_id, v_prod_id, v_prod_nome, nullif(trim(v_item->>'tamanho'), ''),
-            coalesce(nullif(v_item->>'quantidade', '')::int, 1), round((v_item->>'valor_unit')::numeric, 2), v_ord);
+            coalesce(nullif(v_item->>'quantidade', '')::int, 1),
+            case when v_brinde then 0 else round((v_item->>'valor_unit')::numeric, 2) end, v_ord, v_brinde,
+            (select preco from app.produtos where id = v_prod_id));
   end loop;
 
   -- Baixa dos cupons usados (cada cupom só vale uma vez). Sobra vira um cupom novo.
@@ -778,7 +878,9 @@ begin
     'cliente', app.cliente_json(v_cli),
     'cupom', case when v_novo.id is null then null else app.cupom_json(v_novo) end,
     'cupom_saldo', case when v_saldo.id is null then null else app.cupom_json(v_saldo) end,
-    'delta_elegivel', v_forma in (select jsonb_array_elements_text(cfg->'delta_formas')) and v_desc = 0 and v_cb = 0);
+    'abaixo_tabela', app.venda_abaixo_tabela(v_id),
+    'delta_elegivel', v_forma in (select jsonb_array_elements_text(cfg->'delta_formas')) and v_desc = 0 and v_cb = 0
+                      and not app.venda_abaixo_tabela(v_id));
 end $$;
 
 create or replace function public.cancelar_venda(p_token text, p_id uuid, p_motivo text) returns jsonb
@@ -855,7 +957,7 @@ begin
            v.observacoes, v.cancelada, v.motivo_cancelamento, v.vendedor_id, uv.nome as vendedor_nome,
            v.cliente_id, coalesce(c.nome, v.cliente_nome) as cliente_nome, c.whatsapp as cliente_whatsapp,
            (select coalesce(jsonb_agg(jsonb_build_object('produto_nome', i.produto_nome, 'tamanho', i.tamanho,
-                     'quantidade', i.quantidade, 'valor_unit', i.valor_unit) order by i.ordem), '[]'::jsonb)
+                     'quantidade', i.quantidade, 'valor_unit', i.valor_unit, 'brinde', i.brinde) order by i.ordem), '[]'::jsonb)
               from app.venda_itens i where i.venda_id = v.id) as itens,
            (select count(*) from app.ajustes a where a.venda_id = v.id and a.status <> 'cancelado') as ajustes,
            v.cashback_usado,
@@ -863,7 +965,9 @@ begin
                      order by cb.codigo), '[]'::jsonb) from app.cashbacks cb where cb.venda_uso_id = v.id) as cupons_usados,
            (select coalesce(jsonb_agg(app.cupom_json(cb) order by cb.origem desc), '[]'::jsonb)
               from app.cashbacks cb where cb.venda_origem_id = v.id) as cupons_gerados,
-           (v.forma_pagamento = any (v_formas) and v.desconto = 0 and v.cashback_usado = 0) as delta_elegivel
+           app.venda_abaixo_tabela(v.id) as abaixo_tabela,
+           (v.forma_pagamento = any (v_formas) and v.desconto = 0 and v.cashback_usado = 0
+            and not app.venda_abaixo_tabela(v.id)) as delta_elegivel
     from app.vendas v
     join app.usuarios uv on uv.id = v.vendedor_id
     left join app.clientes c on c.id = v.cliente_id
@@ -892,7 +996,7 @@ begin
 
   return (select coalesce(jsonb_agg(x order by x.ultima_compra desc nulls last, x.nome), '[]'::jsonb) from (
     select c.id, c.nome, c.whatsapp, c.vendedor_id, uv.nome as vendedor_nome,
-           c.tam_camisa, c.tam_calca, c.tam_paleto, c.observacoes, c.criado_em,
+           c.tam_camisa, c.tam_calca, c.tam_paleto, c.tam_sapato, c.observacoes, c.criado_em,
            c.nasc_dia, c.nasc_mes, c.nasc_ano,
            (select coalesce(sum(cb.valor), 0) from app.cashbacks cb
              where cb.cliente_id = c.id and cb.status = 'ativo' and (cb.expira_em is null or cb.expira_em >= app.hoje())) as cashback,
@@ -927,6 +1031,7 @@ begin
     'cliente', app.cliente_json(c) || jsonb_build_object('vendedor_nome', v_vend_nome),
     'vendas', public.listar_vendas(p_token, jsonb_build_object('de', '2000-01-01', 'ate', app.hoje(), 'cliente_id', p_id)),
     'ajustes', app.ajustes_json(u.papel = 'admin', u.id, null, p_id, 200),
+    'trocas', public.listar_trocas(p_token, jsonb_build_object('de', '2000-01-01', 'ate', app.hoje(), 'cliente_id', p_id)),
     'cashback', app.cashback_cliente(p_id) || jsonb_build_object(
        'recebido', (select coalesce(sum(cb.valor), 0) from app.cashbacks cb where cb.cliente_id = p_id and cb.origem = 'venda' and cb.status <> 'cancelado'),
        'usado', (select coalesce(sum(cb.valor_abatido), 0) from app.cashbacks cb where cb.cliente_id = p_id and cb.status = 'usado'),
@@ -954,16 +1059,17 @@ begin
   if found then raise exception 'Já existe um cliente com esse WhatsApp: %', v_outro; end if;
 
   if v_id is null then
-    insert into app.clientes (nome, whatsapp, vendedor_id, tam_camisa, tam_calca, tam_paleto, observacoes,
+    insert into app.clientes (nome, whatsapp, vendedor_id, tam_camisa, tam_calca, tam_paleto, tam_sapato, observacoes,
                               nasc_dia, nasc_mes, nasc_ano)
     values (v_nome, v_fone, v_vend, nullif(trim(p_cliente->>'tam_camisa'), ''), nullif(trim(p_cliente->>'tam_calca'), ''),
-            nullif(trim(p_cliente->>'tam_paleto'), ''), nullif(trim(p_cliente->>'observacoes'), ''),
+            nullif(trim(p_cliente->>'tam_paleto'), ''), nullif(trim(p_cliente->>'tam_sapato'), ''), nullif(trim(p_cliente->>'observacoes'), ''),
             n.dia, n.mes, n.ano)
     returning * into r;
   else
     update app.clientes set nome = v_nome, whatsapp = v_fone, vendedor_id = v_vend,
       tam_camisa = nullif(trim(p_cliente->>'tam_camisa'), ''), tam_calca = nullif(trim(p_cliente->>'tam_calca'), ''),
-      tam_paleto = nullif(trim(p_cliente->>'tam_paleto'), ''), observacoes = nullif(trim(p_cliente->>'observacoes'), ''),
+      tam_paleto = nullif(trim(p_cliente->>'tam_paleto'), ''), tam_sapato = nullif(trim(p_cliente->>'tam_sapato'), ''),
+      observacoes = nullif(trim(p_cliente->>'observacoes'), ''),
       nasc_dia = n.dia, nasc_mes = n.mes, nasc_ano = n.ano,
       atualizado_em = now()
     where id = v_id returning * into r;
@@ -1250,7 +1356,7 @@ end $$;
 -- PRODUTOS ------------------------------------------------------------
 create or replace function public.salvar_produto(p_token text, p_dados jsonb) returns jsonb
 language plpgsql security definer set search_path = app, public, extensions, pg_temp as $$
-declare u app.usuarios; v_id uuid; v_nome text;
+declare u app.usuarios; v_id uuid; v_nome text; v_preco numeric; v_min numeric; v_leve int; v_pague int;
 begin
   u := app.exigir_admin(p_token);
   v_id := nullif(p_dados->>'id', '')::uuid;
@@ -1259,16 +1365,28 @@ begin
   if exists (select 1 from app.produtos where lower(nome) = lower(v_nome) and (v_id is null or id <> v_id)) then
     raise exception 'Já existe um produto com esse nome';
   end if;
+  v_preco := round(nullif(p_dados->>'preco', '')::numeric, 2);
+  v_min := round(nullif(p_dados->>'preco_minimo', '')::numeric, 2);
+  if v_preco < 0 or v_min < 0 then raise exception 'Preço inválido'; end if;
+  if v_min is not null and v_preco is null then raise exception 'Informe o preço de tabela antes do preço mínimo'; end if;
+  if v_min > v_preco then raise exception 'O preço mínimo não pode ser maior que o preço de tabela'; end if;
+  v_leve := nullif(p_dados->>'promo_leve', '')::int;
+  v_pague := nullif(p_dados->>'promo_pague', '')::int;
+  if (v_leve is null) <> (v_pague is null) then raise exception 'Informe os dois números da promoção (leve e pague)'; end if;
+  if v_leve is not null and (v_pague < 1 or v_leve <= v_pague or v_leve > 20) then
+    raise exception 'Promoção inválida: o "leve" precisa ser maior que o "pague" (ex.: leve 4, pague 3)';
+  end if;
   if v_id is null then
-    insert into app.produtos (nome, categoria, ajustavel, ativo, ordem)
+    insert into app.produtos (nome, categoria, ajustavel, ativo, ordem, preco, preco_minimo, promo_leve, promo_pague)
     values (v_nome, coalesce(nullif(trim(p_dados->>'categoria'), ''), 'Outros'),
             coalesce((p_dados->>'ajustavel')::boolean, false), coalesce((p_dados->>'ativo')::boolean, true),
-            coalesce(nullif(p_dados->>'ordem', '')::int, 100))
+            coalesce(nullif(p_dados->>'ordem', '')::int, 100), v_preco, v_min, v_leve, v_pague)
     returning id into v_id;
   else
     update app.produtos set nome = v_nome, categoria = coalesce(nullif(trim(p_dados->>'categoria'), ''), 'Outros'),
            ajustavel = coalesce((p_dados->>'ajustavel')::boolean, false), ativo = coalesce((p_dados->>'ativo')::boolean, true),
-           ordem = coalesce(nullif(p_dados->>'ordem', '')::int, ordem)
+           ordem = coalesce(nullif(p_dados->>'ordem', '')::int, ordem),
+           preco = v_preco, preco_minimo = v_min, promo_leve = v_leve, promo_pague = v_pague
      where id = v_id;
     if not found then raise exception 'Produto não encontrado'; end if;
   end if;
@@ -1693,6 +1811,7 @@ begin
                     from app.vendas v left join app.clientes c on c.id = v.cliente_id
                    where v.vendedor_id = vd.id and not v.cancelada and v.data >= v_hoje - 60
                      and v.forma_pagamento = any (v_formas) and v.desconto = 0 and v.cashback_usado = 0 and v.total > 0
+                     and not app.venda_abaixo_tabela(v.id)
                      and not exists (select 1 from app.delta_lancamentos l where l.venda_id = v.id and l.status <> 'recusado'))
   );
 end $$;
@@ -1741,6 +1860,9 @@ begin
       raise exception 'Só entram na guelta vendas pagas em %', array_to_string(v_formas, ', ');
     end if;
     if v.desconto > 0 or v.cashback_usado > 0 then raise exception 'Venda com desconto ou cashback não entra na guelta'; end if;
+    if app.venda_abaixo_tabela(v.id) then
+      raise exception 'Venda com peça abaixo do preço de tabela não entra na guelta (guelta é só no preço cheio)';
+    end if;
     if exists (select 1 from app.delta_lancamentos where venda_id = v.id and status <> 'recusado') then
       raise exception 'Esta venda já está na guelta';
     end if;
@@ -1902,6 +2024,144 @@ begin
   return app.delta_sol_json(s, true);
 end $$;
 
+-- =====================================================================
+-- TROCAS (v3): o que entrou, o que saiu e como a diferença foi acertada
+-- =====================================================================
+create or replace function app.troca_json(t app.trocas) returns jsonb
+language sql stable as $$
+  select jsonb_build_object(
+    'id', t.id, 'numero', t.numero, 'data', t.data, 'criado_em', t.criado_em,
+    'vendedor_id', t.vendedor_id, 'vendedor_nome', (select nome from app.usuarios where id = t.vendedor_id),
+    'cliente_id', t.cliente_id,
+    'cliente_nome', coalesce((select nome from app.clientes where id = t.cliente_id), t.cliente_nome),
+    'cliente_whatsapp', (select whatsapp from app.clientes where id = t.cliente_id),
+    'venda_id', t.venda_id, 'venda_numero', (select numero from app.vendas where id = t.venda_id),
+    'motivo', t.motivo, 'valor_entrou', t.valor_entrou, 'valor_saiu', t.valor_saiu, 'diferenca', t.diferenca,
+    'forma', t.forma, 'parcelas', t.parcelas, 'observacoes', t.observacoes,
+    'cancelada', t.cancelada, 'motivo_cancelamento', t.motivo_cancelamento,
+    'itens', (select coalesce(jsonb_agg(jsonb_build_object('tipo', i.tipo, 'produto_nome', i.produto_nome, 'tamanho', i.tamanho,
+                'quantidade', i.quantidade, 'valor_unit', i.valor_unit) order by i.tipo, i.ordem), '[]'::jsonb)
+                from app.troca_itens i where i.troca_id = t.id))
+$$;
+
+create or replace function public.registrar_troca(p_token text, p_troca jsonb) returns jsonb
+language plpgsql security definer set search_path = app, public, extensions, pg_temp as $$
+declare
+  u app.usuarios; v_vend app.usuarios; v_cli app.clientes; v_venda app.vendas; t app.trocas; c jsonb;
+  v_data date; v_tipo text; v_item jsonb; v_qtd int; v_val numeric; v_ord int := 0;
+  v_prod_id uuid; v_prod_nome text; v_entrou numeric := 0; v_saiu numeric := 0; v_n_entrou int := 0;
+  v_dif numeric; v_forma text; v_parc int; v_cli_nome text;
+begin
+  u := app.exigir_admin(p_token);
+
+  select * into v_vend from app.usuarios
+   where id = nullif(p_troca->>'vendedor_id', '')::uuid and vende and ativo;
+  if not found then raise exception 'Selecione o vendedor que atendeu a troca'; end if;
+
+  v_data := coalesce(nullif(p_troca->>'data', '')::date, app.hoje());
+  if v_data > app.hoje() then raise exception 'A data da troca não pode ser no futuro'; end if;
+
+  foreach v_tipo in array array['entrou', 'saiu'] loop
+    if jsonb_typeof(p_troca->v_tipo) is not distinct from 'array' then
+      for v_item in select * from jsonb_array_elements(p_troca->v_tipo) loop
+        v_qtd := coalesce(nullif(v_item->>'quantidade', '')::int, 1);
+        v_val := nullif(v_item->>'valor_unit', '')::numeric;
+        if v_qtd < 1 or v_qtd > 999 then raise exception 'Quantidade inválida'; end if;
+        if v_val is null or v_val < 0 then raise exception 'Informe o valor de cada peça da troca'; end if;
+        if nullif(trim(v_item->>'produto_nome'), '') is null and nullif(v_item->>'produto_id', '') is null then
+          raise exception 'Escolha o produto de cada peça da troca';
+        end if;
+        if v_tipo = 'entrou' then v_entrou := v_entrou + v_qtd * round(v_val, 2); v_n_entrou := v_n_entrou + 1;
+        else v_saiu := v_saiu + v_qtd * round(v_val, 2); end if;
+      end loop;
+    end if;
+  end loop;
+  if v_n_entrou = 0 then raise exception 'Informe a peça que o cliente devolveu'; end if;
+
+  v_dif := v_saiu - v_entrou;
+  v_forma := nullif(trim(p_troca->>'forma'), '');
+  if v_dif <> 0 and v_forma is null then
+    raise exception '%', case when v_dif > 0 then 'Informe como o cliente pagou a diferença'
+                              else 'Informe como a diferença foi devolvida ao cliente' end;
+  end if;
+  if v_dif = 0 then v_forma := null; end if;
+  v_parc := case when v_dif > 0 then nullif(p_troca->>'parcelas', '')::int end;
+  if v_parc is not null and (v_parc < 1 or v_parc > 24) then raise exception 'Número de parcelas inválido'; end if;
+
+  -- Venda de origem (opcional)
+  if nullif(p_troca->>'venda_id', '') is not null then
+    select * into v_venda from app.vendas where id = (p_troca->>'venda_id')::uuid;
+    if not found then raise exception 'Venda de origem não encontrada'; end if;
+  end if;
+
+  -- Cliente: cadastrado (id) ou só o nome
+  c := p_troca->'cliente';
+  if c is not null and jsonb_typeof(c) = 'object' and nullif(c->>'id', '') is not null then
+    select * into v_cli from app.clientes where id = (c->>'id')::uuid;
+    if not found then raise exception 'Cliente não encontrado'; end if;
+  elsif v_venda.cliente_id is not null then
+    select * into v_cli from app.clientes where id = v_venda.cliente_id;
+  end if;
+  v_cli_nome := coalesce(v_cli.nome, nullif(trim(c->>'nome'), ''), v_venda.cliente_nome);
+
+  insert into app.trocas (data, vendedor_id, cliente_id, cliente_nome, venda_id, motivo, valor_entrou, valor_saiu,
+                          diferenca, forma, parcelas, observacoes, criado_por)
+  values (v_data, v_vend.id, v_cli.id, v_cli_nome, v_venda.id, nullif(trim(p_troca->>'motivo'), ''), v_entrou, v_saiu,
+          v_dif, v_forma, v_parc, nullif(trim(p_troca->>'observacoes'), ''), u.id)
+  returning * into t;
+
+  foreach v_tipo in array array['entrou', 'saiu'] loop
+    if jsonb_typeof(p_troca->v_tipo) is not distinct from 'array' then
+      for v_item in select * from jsonb_array_elements(p_troca->v_tipo) loop
+        v_prod_id := null; v_prod_nome := null;
+        if nullif(v_item->>'produto_id', '') is not null then
+          select id, nome into v_prod_id, v_prod_nome from app.produtos where id = (v_item->>'produto_id')::uuid;
+        end if;
+        v_prod_nome := coalesce(v_prod_nome, nullif(trim(v_item->>'produto_nome'), ''));
+        v_ord := v_ord + 1;
+        insert into app.troca_itens (troca_id, tipo, produto_id, produto_nome, tamanho, quantidade, valor_unit, ordem)
+        values (t.id, v_tipo, v_prod_id, v_prod_nome, nullif(trim(v_item->>'tamanho'), ''),
+                coalesce(nullif(v_item->>'quantidade', '')::int, 1), round((v_item->>'valor_unit')::numeric, 2), v_ord);
+      end loop;
+    end if;
+  end loop;
+
+  return app.troca_json(t);
+end $$;
+
+create or replace function public.listar_trocas(p_token text, p_filtros jsonb) returns jsonb
+language plpgsql security definer set search_path = app, public, extensions, pg_temp as $$
+declare u app.usuarios; v_de date; v_ate date; v_cli uuid; v_busca text;
+begin
+  u := app.usuario_da_sessao(p_token);
+  p_filtros := coalesce(p_filtros, '{}'::jsonb);
+  v_de := coalesce(nullif(p_filtros->>'de', '')::date, date_trunc('month', app.hoje())::date);
+  v_ate := coalesce(nullif(p_filtros->>'ate', '')::date, app.hoje());
+  v_cli := nullif(p_filtros->>'cliente_id', '')::uuid;
+  v_busca := nullif(trim(p_filtros->>'busca'), '');
+  return (select coalesce(jsonb_agg(app.troca_json(t) order by t.data desc, t.numero desc), '[]'::jsonb)
+            from app.trocas t
+            left join app.clientes c on c.id = t.cliente_id
+           where t.data between v_de and v_ate
+             and (v_cli is null or t.cliente_id = v_cli)
+             and (u.papel = 'admin' or t.vendedor_id = u.id or (t.cliente_id is not null and app.pode_ver_cliente(u, t.cliente_id)))
+             and (v_busca is null
+                  or coalesce(c.nome, t.cliente_nome, '') ilike '%' || v_busca || '%'
+                  or t.numero::text = v_busca
+                  or exists (select 1 from app.troca_itens i where i.troca_id = t.id and i.produto_nome ilike '%' || v_busca || '%')));
+end $$;
+
+create or replace function public.cancelar_troca(p_token text, p_id uuid, p_motivo text) returns jsonb
+language plpgsql security definer set search_path = app, public, extensions, pg_temp as $$
+declare u app.usuarios; t app.trocas;
+begin
+  u := app.exigir_admin(p_token);
+  update app.trocas set cancelada = true, cancelada_em = now(), motivo_cancelamento = nullif(trim(p_motivo), '')
+   where id = p_id and not cancelada returning * into t;
+  if not found then raise exception 'Troca não encontrada ou já cancelada'; end if;
+  return app.troca_json(t);
+end $$;
+
 -- ---------------------------------------------------------------------
 -- Permissões
 -- ---------------------------------------------------------------------
@@ -1932,7 +2192,8 @@ begin
       'obter_config','salvar_config','consultar_cupom','listar_cashback','marcar_cupom_enviado','cancelar_cupom',
       'listar_lembretes','marcar_lembrete','listar_aniversarios','marcar_aniversario','contadores',
       'delta_painel','delta_salvar','delta_excluir','delta_arquivo','delta_solicitar','delta_cancelar_solicitacao',
-      'delta_solicitacao','delta_admin','delta_decidir')
+      'delta_solicitacao','delta_admin','delta_decidir',
+      'registrar_troca','listar_trocas','cancelar_troca')
   loop
     execute format('revoke all on function %s from public', f);
     if exists (select 1 from pg_roles where rolname = 'anon') then

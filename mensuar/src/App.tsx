@@ -13,6 +13,7 @@ import { Lembretes } from './pages/Lembretes'
 import { Cashback } from './pages/Cashback'
 import { Delta } from './pages/Delta'
 import { Configuracoes } from './pages/Config'
+import { NovaTroca, Trocas } from './pages/Trocas'
 
 function Rotas() {
   const { usuario, admin, carregando, vendedores } = useApp()
@@ -22,7 +23,7 @@ function Rotas() {
   if (carregando && !vendedores.length) return <div className="tela-cheia"><Carregando texto="Abrindo o sistema…" /></div>
 
   const [raiz, param] = rota.split('/')
-  const soAdmin = ['nova-venda', 'metas', 'equipe', 'produtos', 'config', 'aniversarios', 'cashback']
+  const soAdmin = ['nova-venda', 'nova-troca', 'metas', 'equipe', 'produtos', 'config', 'aniversarios', 'cashback']
   let pagina: JSX.Element
   if (soAdmin.includes(raiz) && !admin) pagina = <Inicio />
   else switch (raiz) {
@@ -41,6 +42,8 @@ function Rotas() {
     case 'cashback': pagina = <Cashback />; break
     case 'delta': pagina = <Delta />; break
     case 'config': pagina = <Configuracoes />; break
+    case 'trocas': pagina = <Trocas />; break
+    case 'nova-troca': pagina = <NovaTroca key={param || 'nova'} clienteId={param} />; break
     default:
       pagina = (
         <div className="pagina"><Vazio titulo="Página não encontrada"><Botao onClick={() => (window.location.hash = '/inicio')}>Ir para o início</Botao></Vazio></div>

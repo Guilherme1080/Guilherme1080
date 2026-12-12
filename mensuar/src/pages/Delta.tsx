@@ -67,7 +67,7 @@ function PainelVendedor({ vendedorId, voltar }: { vendedorId?: string; voltar?: 
   return (
     <div className="pagina">
       <Cabecalho titulo={titulo} voltar={voltar}
-        sub={p ? `${pctTxt(p.pct)} das vendas no ${p.formas.join(' / ')} sem desconto` : undefined} />
+        sub={p ? `${pctTxt(p.pct)} das vendas no ${p.formas.join(' / ')} no preço de tabela (sem desconto)` : undefined} />
       {carregando && !p ? <Carregando /> : erro && !p ? <Erro msg={erro} tentar={() => recarregar()} /> : p && (
         <>
           <Card className="delta-saldo">
@@ -118,7 +118,7 @@ function PainelVendedor({ vendedorId, voltar }: { vendedorId?: string; voltar?: 
 
           <Card titulo={`Lançamentos acumulando (${p.lancamentos.length})`}>
             {p.lancamentos.length === 0 ? (
-              <p className="muted">Lance aqui cada venda no {p.formas.join('/')} sem desconto: escolha a venda, anexe a foto do comprovante e da boleta. O valor da guelta é calculado sozinho.</p>
+              <p className="muted">Lance aqui cada venda no {p.formas.join("/")} no preço de tabela, sem desconto: escolha a venda, anexe a foto do comprovante e da boleta. O valor da guelta é calculado sozinho.</p>
             ) : (
               <ListaLanc itens={p.lancamentos} onExcluir={excluir} />
             )}
@@ -353,7 +353,7 @@ function NovoLancamento({ painel: p, vendaInicial, vendedorId, fechar, aoSalvar 
         </Botao>
       }>
       {!manual ? (
-        <Campo rotulo="Qual venda?" dica={`Vendas suas no ${p.formas.join('/')} sem desconto, dos últimos 60 dias`}>
+        <Campo rotulo="Qual venda?" dica={`Vendas suas no ${p.formas.join("/")} no preço de tabela, dos últimos 60 dias`}>
           <div className="lista-escolha">
             {p.elegiveis.map((v) => (
               <button key={v.id} type="button" className={cx('escolha', v.id === vendaId && 'on')} onClick={() => setVendaId(v.id)}>
@@ -548,7 +548,7 @@ function PainelAdmin({ abrirVendedor }: { abrirVendedor: (id: string) => void })
 
   return (
     <div className="pagina">
-      <Cabecalho titulo="Guelta" sub={d ? `${pctTxt(d.pct)} das vendas no ${d.formas.join(' / ')} sem desconto` : 'Comissão dos vendedores'}
+      <Cabecalho titulo="Guelta" sub={d ? `${pctTxt(d.pct)} das vendas no ${d.formas.join(" / ")} no preço de tabela` : 'Comissão dos vendedores'}
         acao={admin && <a className="btn btn-fantasma btn-p" href="#/config"><Icone nome="config" tam={16} /><span className="btn-txt">Regras</span></a>} />
       {carregando && !d ? <Carregando /> : erro && !d ? <Erro msg={erro} tentar={() => recarregar()} /> : d && (
         <>
@@ -602,7 +602,7 @@ function PainelAdmin({ abrirVendedor }: { abrirVendedor: (id: string) => void })
             )}
           </Card>
           {d.pendentes.length === 0 && d.vendedores.every((v) => !v.qtd) && d.historico.length === 0 && (
-            <Vazio icone="dinheiro" titulo="Ainda sem guelta" texto="Cada vendedor lança as vendas no Pix sem desconto com a foto do comprovante e da boleta. Quando pedir o pagamento, aparece aqui." />
+            <Vazio icone="dinheiro" titulo="Ainda sem guelta" texto="Cada vendedor lança as vendas no Pix no preço de tabela com a foto do comprovante e da boleta. Quando pedir o pagamento, aparece aqui." />
           )}
           {abrir && <DetalheSol id={abrir} fechar={() => setAbrir(null)} onDecidir={() => recarregar(true)} />}
         </>

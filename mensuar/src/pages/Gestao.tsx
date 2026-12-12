@@ -16,6 +16,7 @@ export function Mais() {
     ? [
         { rota: 'vendas', icone: 'recibo', titulo: 'Vendas', sub: 'Histórico, filtros e planilha' },
         { rota: 'clientes', icone: 'clientes', titulo: 'Clientes', sub: 'Cadastro e contato' },
+        { rota: 'trocas', icone: 'atualizar', titulo: 'Trocas', sub: 'O que entrou, o que saiu e a diferença' },
         { rota: 'aniversarios', icone: 'bolo', titulo: 'Aniversários', sub: 'Parabéns no dia certo', badge: contadores.aniversarios },
         { rota: 'cashback', icone: 'cupom', titulo: 'Cashback', sub: 'Cupons dos clientes' },
         { rota: 'delta', icone: 'dinheiro', titulo: 'Guelta', sub: contadores.delta_pedidos ? 'Pedidos para aprovar' : 'Comissão dos vendedores', badge: contadores.delta_pedidos },
@@ -28,6 +29,7 @@ export function Mais() {
     : [
         { rota: 'vendas', icone: 'recibo', titulo: 'Minhas vendas', sub: 'Histórico do mês' },
         { rota: 'ajustes', icone: 'tesoura', titulo: 'Ajustes', sub: 'Alfaiataria dos seus clientes', badge: urgentes },
+        { rota: 'trocas', icone: 'atualizar', titulo: 'Trocas', sub: 'Trocas dos seus clientes' },
         { rota: 'conta', icone: 'usuario', titulo: 'Minha conta', sub: usuario?.nome },
       ]
   return (
@@ -238,7 +240,7 @@ export function Produtos() {
   produtos.forEach((p) => (grupos[p.categoria] ||= []).push(p))
   return (
     <div className="pagina pagina-estreita">
-      <Cabecalho titulo="Produtos" sub="Catálogo usado na venda (sem preço — o valor é lançado em cada venda)" voltar={() => ir('mais')}
+      <Cabecalho titulo="Produtos" sub="Preço de tabela, margem e promoções usados na venda" voltar={() => ir('mais')}
         acao={<Botao variante="primario" tam="p" icone="plus" onClick={() => setEditar('novo')}>Novo</Botao>} />
       {produtos.length === 0 ? <Vazio titulo="Nenhum produto" /> : Object.entries(grupos).map(([cat, lista]) => (
         <Card key={cat} titulo={cat}>
@@ -247,7 +249,11 @@ export function Produtos() {
               <li key={p.id} className="card-click" onClick={() => setEditar(p)}>
                 <div className="ls-corpo">
                   <strong className={p.ativo ? '' : 'riscado'}>{p.nome}</strong>
+                  <span className="muted mini">
+                    {p.preco != null ? <>Tabela <b className="prod-preco">{dinheiro(p.preco)}</b>{p.preco_minimo != null && <> · mínimo {dinheiro(p.preco_minimo)}</>}</> : 'Sem preço cadastrado'}
+                  </span>
                   <span className="selos">
+                    {p.promo_leve && <Selo cor="ok">leve {p.promo_leve}, pague {p.promo_pague}</Selo>}
                     {p.ajustavel && <Selo cor="info">costuma ter ajuste</Selo>}
                     {!p.ativo && <Selo cor="perigo">oculto</Selo>}
                   </span>
@@ -265,13 +271,34 @@ export function Produtos() {
 
 function FormProduto({ p, categorias, fechar, aoSalvar }: { p: Produto | null; categorias: string[]; fechar: () => void; aoSalvar: () => void }) {
   const toast = useToast()
-  const [f, setF] = useState({ nome: p?.nome || '', categoria: p?.categoria || '', ajustavel: p?.ajustavel ?? false, ativo: p?.ativo ?? true, ordem: String(p?.ordem ?? 100) })
+  const txt = (n: number | null | undefined) => (n == null ? '' : n.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }))
+  const [f, setF] = useState({
+    nome: p?.nome || '', categoria: p?.categoria || '', ajustavel: p?.ajustavel ?? false, ativo: p?.ativo ?? true, ordem: String(p?.ordem ?? 100),
+    preco: txt(p?.preco), preco_minimo: txt(p?.preco_minimo),
+    promo: !!p?.promo_leve, promo_leve: String(p?.promo_leve ?? 4), promo_pague: String(p?.promo_pague ?? 3),
+  })
   const [salvando, setSalvando] = useState(false)
   const up = (x: Partial<typeof f>) => setF((y) => ({ ...y, ...x }))
+  const preco = lerDinheiro(f.preco)
+  const minimo = lerDinheiro(f.preco_minimo)
+  const margem = preco && minimo !== null && minimo <= preco ? preco - minimo : null
+  const leve = Number(f.promo_leve) || 0
+  const pague = Number(f.promo_pague) || 0
+  const promoOk = !f.promo || (pague >= 1 && leve > pague && leve <= 20)
+
   async function salvar() {
+    if (f.preco.trim() && preco === null) return toast('Preço de tabela inválido', 'erro')
+    if (f.preco_minimo.trim() && minimo === null) return toast('Preço mínimo inválido', 'erro')
+    if (!promoOk) return toast('Promoção inválida: o “leve” precisa ser maior que o “pague” (ex.: leve 4, pague 3)', 'erro')
     setSalvando(true)
     try {
-      await rpc('salvar_produto', { p_dados: { ...f, id: p?.id || null, ordem: Number(f.ordem) || 100 } })
+      await rpc('salvar_produto', {
+        p_dados: {
+          nome: f.nome, categoria: f.categoria, ajustavel: f.ajustavel, ativo: f.ativo, id: p?.id || null, ordem: Number(f.ordem) || 100,
+          preco: f.preco.trim() ? preco : null, preco_minimo: f.preco_minimo.trim() ? minimo : null,
+          promo_leve: f.promo ? leve : null, promo_pague: f.promo ? pague : null,
+        },
+      })
       toast(p ? 'Produto atualizado' : 'Produto cadastrado')
       fechar()
       aoSalvar()
@@ -281,15 +308,42 @@ function FormProduto({ p, categorias, fechar, aoSalvar }: { p: Produto | null; c
       setSalvando(false)
     }
   }
+  const dinheiroInput = (k: 'preco' | 'preco_minimo') => (
+    <div className="input-prefixo">
+      <span>R$</span>
+      <input inputMode="decimal" value={f[k]} placeholder="0,00" onChange={(e) => up({ [k]: e.target.value.replace(/[^\d.,]/g, '') } as Partial<typeof f>)} />
+    </div>
+  )
   return (
     <Folha aberta fechar={fechar} titulo={p ? 'Editar produto' : 'Novo produto'}
       rodape={<Botao variante="primario" bloco tam="g" carregando={salvando} onClick={salvar}>Salvar</Botao>}>
       <div className="form">
         <Campo rotulo="Nome"><input value={f.nome} onChange={(e) => up({ nome: e.target.value })} maxLength={80} /></Campo>
-        <Campo rotulo="Categoria" dica="Ex.: Camisas, Camisetas, Alfaiataria">
+        <Campo rotulo="Categoria" dica="Ex.: Camisas, Camisetas, Alfaiataria, Calçados">
           <input list="cats" value={f.categoria} onChange={(e) => up({ categoria: e.target.value })} maxLength={40} />
-          <datalist id="cats">{categorias.map((c) => <option key={c} value={c} />)}</datalist>
+          <datalist id="cats">{[...new Set([...categorias, 'Calçados'])].map((c) => <option key={c} value={c} />)}</datalist>
         </Campo>
+        <div className="grade-2">
+          <Campo rotulo="Preço de tabela" opcional dica="Já vem preenchido na venda">{dinheiroInput('preco')}</Campo>
+          <Campo rotulo="Preço mínimo" opcional dica="Até onde dá para negociar" erro={preco !== null && minimo !== null && minimo > preco ? 'Maior que o de tabela' : null}>{dinheiroInput('preco_minimo')}</Campo>
+        </div>
+        {margem !== null && preco ? (
+          <p className="muted mini">Margem para negociar: <b>{dinheiro(margem)}</b> ({Math.round((margem / preco) * 1000) / 10}% do preço). Abaixo do mínimo, a venda mostra um alerta.</p>
+        ) : null}
+        <Alternar ligado={f.promo} onChange={(v) => up({ promo: v })} rotulo="Promoção leve e pague" sub="Ex.: leve 4, pague 3 — a peça extra sai de brinde e conta como vendida" />
+        {f.promo && (
+          <>
+            <div className="grade-2">
+              <Campo rotulo="Leve" erro={!promoOk ? 'Leve precisa ser maior' : null}>
+                <input inputMode="numeric" value={f.promo_leve} onChange={(e) => up({ promo_leve: e.target.value.replace(/\D/g, '').slice(0, 2) })} />
+              </Campo>
+              <Campo rotulo="Pague">
+                <input inputMode="numeric" value={f.promo_pague} onChange={(e) => up({ promo_pague: e.target.value.replace(/\D/g, '').slice(0, 2) })} />
+              </Campo>
+            </div>
+            {promoOk && <p className="aviso-suave mini"><Icone nome="presente" tam={14} /> A cada {pague} {pague === 1 ? 'peça paga' : 'peças pagas'}, o cliente leva {leve - pague === 1 ? 'mais 1 de brinde' : `mais ${leve - pague} de brinde`} ({leve} no total). Na venda, o sistema oferece o brinde sozinho.</p>}
+          </>
+        )}
         <Alternar ligado={f.ajustavel} onChange={(v) => up({ ajustavel: v })} rotulo="Costuma precisar de ajuste" sub="Ex.: terno, calça social — o sistema lembra de perguntar" />
         <Alternar ligado={f.ativo} onChange={(v) => up({ ativo: v })} rotulo="Disponível para venda" sub="Desative para esconder sem perder o histórico" />
         <Campo rotulo="Ordem na lista" dica="Números menores aparecem primeiro"><input inputMode="numeric" value={f.ordem} onChange={(e) => up({ ordem: e.target.value.replace(/\D/g, '') })} /></Campo>

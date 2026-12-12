@@ -721,3 +721,47 @@ input::placeholder, textarea::placeholder { color: #55555d; }
   font: inherit; color: inherit; cursor: pointer; }
 .card-oculto .valor-g { letter-spacing: 0.08em; }
 .card-oculto .muted { display: inline-flex; align-items: center; gap: 6px; }
+
+/* ---------- v3: tamanhos, preço de tabela, brinde e trocas ---------- */
+.tam-sel { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.tam-chips { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 2px; scrollbar-width: thin; -webkit-overflow-scrolling: touch; }
+.tam-chip { flex: none; min-width: 40px; min-height: 36px; padding: 4px 10px; border-radius: 10px; border: 1px solid var(--borda); background: var(--sup2); color: inherit; font-weight: 600; font-size: 0.85rem; cursor: pointer; }
+.tam-chip-on { background: var(--prata); color: #000; border-color: var(--prata); }
+.tam-input { max-width: 180px; }
+.item-tam { grid-column: 1 / -1; }
+.item-brinde { border-color: color-mix(in srgb, var(--ok, #3fb27f) 55%, transparent); background: color-mix(in srgb, var(--ok, #3fb27f) 8%, transparent); }
+.valor-gratis { display: flex; align-items: center; min-height: 44px; font-weight: 700; color: var(--ok, #3fb27f); }
+.promo-box { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 10px 12px; border-radius: 12px; border: 1px dashed color-mix(in srgb, var(--ok, #3fb27f) 70%, transparent); background: color-mix(in srgb, var(--ok, #3fb27f) 7%, transparent); font-size: 0.9rem; }
+.promo-box > span { flex: 1 1 200px; }
+.preco-dica { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.opcao-preco { margin-left: auto; font-weight: 600; white-space: nowrap; }
+.opcao .selo + .opcao-preco, .opcao .opcao-preco + svg { margin-left: 8px; }
+.prod-preco { font-weight: 600; white-space: nowrap; }
+.troca-lado { display: flex; flex-direction: column; gap: 4px; }
+.troca-lado h4 { margin: 0; font-size: 0.78rem; text-transform: uppercase; letter-spacing: .06em; }
+.troca-entrou h4 { color: var(--info, #6aa9ff); }
+.troca-saiu h4 { color: var(--alerta, #e0a63a); }
+.troca-linhas { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+@media (max-width: 520px) { .troca-linhas { grid-template-columns: 1fr; } }
+.troca-dif { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 12px 14px; border-radius: 12px; background: var(--sup2); font-size: 0.95rem; }
+.troca-dif strong { font-size: 1.15rem; }
+.troca-dif-paga strong { color: var(--alerta, #e0a63a); }
+.troca-dif-devolve strong { color: var(--info, #6aa9ff); }
+.troca-dif-zero strong { color: var(--ok, #3fb27f); }
+.venda-orig { display: flex; flex-direction: column; gap: 6px; }
+.venda-orig-itens { display: flex; flex-wrap: wrap; gap: 6px; }
+.item-bloco { display: flex; flex-direction: column; gap: 8px; }
+.item-campos.item-campos-2 { grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr); }
+.item-campos.item-campos-2 .campo:last-child { grid-column: auto; }
+.promo-dica { margin: 0; }
+.troca-card { display: flex; flex-direction: column; gap: 10px; }
+.troca-card .venda-tit { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.troca-card.cancelada { opacity: 0.55; }
+.troca-card.cancelada .troca-dif span { text-decoration: line-through; }
+.lista-simples-v { display: flex; flex-direction: column; gap: 6px; }
+.opcao-on { border-color: var(--prata); background: var(--sup3); }
+.opcao-txt { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.secao-tit.troca-entrou { color: var(--info); }
+.secao-tit.troca-saiu { color: var(--alerta); }
+.secao-cab { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: 18px; }
+.secao-cab .secao-tit { margin: 0; }

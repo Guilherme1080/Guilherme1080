@@ -23,6 +23,10 @@ export interface Produto {
   ajustavel: boolean
   ativo: boolean
   ordem: number
+  preco: number | null
+  preco_minimo: number | null
+  promo_leve: number | null
+  promo_pague: number | null
 }
 
 export interface Cliente {
@@ -34,6 +38,7 @@ export interface Cliente {
   tam_camisa: string | null
   tam_calca: string | null
   tam_paleto: string | null
+  tam_sapato: string | null
   observacoes: string | null
   criado_em: string
   nasc_dia: number | null
@@ -51,6 +56,7 @@ export interface ItemVenda {
   tamanho: string | null
   quantidade: number
   valor_unit: number
+  brinde?: boolean
 }
 
 export interface Venda {
@@ -77,6 +83,7 @@ export interface Venda {
   cupons_usados: { codigo: string; valor: number; abatido: number | null }[]
   cupons_gerados: Cupom[]
   delta_elegivel: boolean
+  abaixo_tabela?: boolean
 }
 
 export type StatusAjuste = 'aguardando' | 'alfaiate' | 'pronto' | 'entregue' | 'cancelado'
@@ -331,4 +338,36 @@ export interface DeltaAdmin {
   vendedores: { id: string; nome: string; ativo: boolean; acumulado: number; qtd: number; pendente: DeltaSol | null; pago_mes: number; pago_ano: number }[]
   pendentes: DeltaSol[]
   historico: DeltaSol[]
+}
+
+export interface ItemTroca {
+  tipo: 'entrou' | 'saiu'
+  produto_nome: string
+  tamanho: string | null
+  quantidade: number
+  valor_unit: number
+}
+
+export interface Troca {
+  id: string
+  numero: number
+  data: string
+  criado_em: string
+  vendedor_id: string
+  vendedor_nome: string
+  cliente_id: string | null
+  cliente_nome: string | null
+  cliente_whatsapp: string | null
+  venda_id: string | null
+  venda_numero: number | null
+  motivo: string | null
+  valor_entrou: number
+  valor_saiu: number
+  diferenca: number
+  forma: string | null
+  parcelas: number | null
+  observacoes: string | null
+  cancelada: boolean
+  motivo_cancelamento: string | null
+  itens: ItemTroca[]
 }

@@ -2,17 +2,22 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { rpc } from '../lib/api'
 import { ir, useApp, useToast } from '../lib/store'
 import { dataBR, dataCurta, diaSemana, dinheiro, diffDias, foneBR, foneValido, lerDinheiro, lerNascimento, mascaraFone, mascaraNascimento, relativo, somarDias, textoNascimento } from '../lib/format'
-import { FORMAS_PAGAMENTO, PECAS_AJUSTE, SERVICOS_AJUSTE, TAMANHOS } from '../lib/constantes'
+import { FORMAS_PAGAMENTO, PECAS_AJUSTE, SERVICOS_AJUSTE, TAM_CAMISA, TAM_NUMERO, TAM_SAPATO, gradeDoProduto } from '../lib/constantes'
 import { linkWhatsApp, msgObrigado } from '../lib/whatsapp'
 import { limiteCashback, msgCashbackLembrete, msgCupom } from '../lib/mensagens'
 import type { Cliente, Cupom, CupomConsulta, Produto } from '../lib/types'
 import { Alternar, Botao, Busca, Campo, Chips, Folha, LinkWhats, Passo, Segmentos, Selo, Vazio, cx } from '../components/ui'
 import { Icone } from '../components/Icone'
 import { CodigoCupom, EnviarMensagem } from '../components/Mensagem'
+import { SeletorTamanho } from '../components/Tamanho'
 
-interface ItemForm { key: string; produto_id: string | null; produto_nome: string; tamanho: string; quantidade: number; valor: string; ajustavel: boolean }
+interface ItemForm {
+  key: string; produto_id: string | null; produto_nome: string; tamanho: string; quantidade: number; valor: string; ajustavel: boolean
+  categoria?: string; preco?: number | null; minimo?: number | null; brinde?: boolean
+}
+interface PromoInfo { produto: Produto; pagas: number; brindes: number; permitido: number; faltam: number }
 interface AjusteForm { peca: string; servicos: string[]; descricao: string; data_cliente: string; data_alfaiate: string; alfaiateManual: boolean; enviado: boolean }
-interface NovoCli { nome: string; whatsapp: string; nasc: string; tam_camisa: string; tam_calca: string; tam_paleto: string; observacoes: string }
+interface NovoCli { nome: string; whatsapp: string; nasc: string; tam_camisa: string; tam_calca: string; tam_paleto: string; tam_sapato: string; observacoes: string }
 interface CupomForm { codigo: string; valor: number; expira_em: string | null; cliente_id: string }
 type ModoCli = 'existente' | 'novo' | 'sem'
 interface Form {
@@ -39,7 +44,7 @@ const novoKey = () => Math.random().toString(36).slice(2)
 function formVazio(hoje: string): Form {
   return {
     vendedorId: null, itens: [], forma: null, parcelas: '2', desconto: '', modoCli: null, cliente: null,
-    novo: { nome: '', whatsapp: '', nasc: '', tam_camisa: '', tam_calca: '', tam_paleto: '', observacoes: '' },
+    novo: { nome: '', whatsapp: '', nasc: '', tam_camisa: '', tam_calca: '', tam_paleto: '', tam_sapato: '', observacoes: '' },
     nomeAvulso: '', ajusteOn: false,
     ajuste: { peca: 'Terno', servicos: [], descricao: '', data_cliente: '', data_alfaiate: '', alfaiateManual: false, enviado: false },
     data: hoje, obs: '', cupons: [], nascExistente: '',
@@ -87,7 +92,8 @@ export function NovaVenda() {
   const upNovo = (p: Partial<NovoCli>) => setF((x) => ({ ...x, novo: { ...x.novo, ...p } }))
   const upItem = (key: string, p: Partial<ItemForm>) => setF((x) => ({ ...x, itens: x.itens.map((i) => (i.key === key ? { ...i, ...p } : i)) }))
 
-  const subtotal = f.itens.reduce((s, i) => s + (lerDinheiro(i.valor) || 0) * i.quantidade, 0)
+  const subtotal = f.itens.reduce((s, i) => s + (i.brinde ? 0 : (lerDinheiro(i.valor) || 0) * i.quantidade), 0)
+  const promos = useMemo(() => calcularPromos(f.itens, produtos), [f.itens, produtos])
   const desconto = lerDinheiro(f.desconto) || 0
   const base = Math.max(subtotal - desconto, 0)
   // cashback: o cliente paga no mínimo X%; o cupom cobre só o resto
@@ -99,11 +105,17 @@ export function NovaVenda() {
   const clienteId = f.modoCli === 'existente' ? f.cliente?.id : null
   const temCliente = (f.modoCli === 'existente' && !!f.cliente) || f.modoCli === 'novo'
   const cbGanho = temCliente && config.cashback_ativo && cbUsado === 0 ? Math.round(total * config.cashback_pct) / 100 : 0
-  const deltaElegivel = !!f.forma && config.delta_formas.includes(f.forma) && desconto === 0 && cbUsado === 0 && total > 0
+  const abaixoTabela = f.itens.some((i) => !i.brinde && i.preco != null && (lerDinheiro(i.valor) ?? i.preco) < i.preco)
+  const formaGuelta = !!f.forma && config.delta_formas.includes(f.forma)
+  const deltaElegivel = formaGuelta && desconto === 0 && cbUsado === 0 && total > 0 && !abaixoTabela
   const pecas = f.itens.reduce((s, i) => s + i.quantidade, 0)
 
   function addProduto(p: Produto | null, nomeLivre?: string) {
-    const item: ItemForm = { key: novoKey(), produto_id: p?.id || null, produto_nome: p?.nome || nomeLivre || '', tamanho: '', quantidade: 1, valor: '', ajustavel: !!p?.ajustavel }
+    const item: ItemForm = {
+      key: novoKey(), produto_id: p?.id || null, produto_nome: p?.nome || nomeLivre || '', tamanho: '', quantidade: 1,
+      valor: p?.preco != null ? valorTexto(p.preco) : '', ajustavel: !!p?.ajustavel,
+      categoria: p?.categoria, preco: p?.preco ?? null, minimo: p?.preco_minimo ?? null,
+    }
     setF((x) => {
       const n: Form = { ...x, itens: [...x.itens, item] }
       if (item.ajustavel && !x.ajusteOn && x.itens.every((i) => !i.ajustavel)) {
@@ -113,6 +125,22 @@ export function NovaVenda() {
       return n
     })
     setEscolherProduto(false)
+  }
+
+  // Peça grátis da promoção "leve X, pague Y": entra com o mesmo produto e valor zero.
+  function addBrinde(pi: PromoInfo) {
+    const qtd = pi.permitido - pi.brindes
+    if (qtd <= 0) return
+    const base = f.itens.find((i) => i.produto_id === pi.produto.id && !i.brinde)
+    setF((x) => {
+      const existente = x.itens.find((i) => i.produto_id === pi.produto.id && i.brinde)
+      if (existente) return { ...x, itens: x.itens.map((i) => (i === existente ? { ...i, quantidade: i.quantidade + qtd } : i)) }
+      const item: ItemForm = {
+        key: novoKey(), produto_id: pi.produto.id, produto_nome: pi.produto.nome, tamanho: base?.tamanho || '', quantidade: qtd,
+        valor: '0', ajustavel: !!pi.produto.ajustavel, categoria: pi.produto.categoria, preco: pi.produto.preco, minimo: null, brinde: true,
+      }
+      return { ...x, itens: [...x.itens, item] }
+    })
   }
 
   function definirDataCliente(d: string) {
@@ -131,7 +159,12 @@ export function NovaVenda() {
     f.itens.forEach((i, n) => {
       if (!i.produto_nome.trim()) e.push(`Peça ${n + 1}: escolha o produto`)
       const v = lerDinheiro(i.valor)
-      if (v === null) e.push(`Peça ${n + 1} (${i.produto_nome || 'sem nome'}): informe o valor`)
+      if (!i.brinde && v === null) e.push(`Peça ${n + 1} (${i.produto_nome || 'sem nome'}): informe o valor`)
+    })
+    promos.forEach((pi) => {
+      if (pi.brindes > pi.permitido) {
+        e.push(`${pi.produto.nome}: com ${pi.pagas} paga(s) o cliente ganha ${pi.permitido} de brinde (leve ${pi.produto.promo_leve}, pague ${pi.produto.promo_pague}). Tire ${pi.brindes - pi.permitido} brinde(s).`)
+      }
     })
     if (f.desconto && lerDinheiro(f.desconto) === null) e.push('Desconto inválido')
     if (desconto > subtotal) e.push('O desconto é maior que o valor das peças')
@@ -183,7 +216,10 @@ export function NovaVenda() {
         p_venda: {
           vendedor_id: f.vendedorId,
           data: f.data,
-          itens: f.itens.map((i) => ({ produto_id: i.produto_id, produto_nome: i.produto_nome, tamanho: i.tamanho, quantidade: i.quantidade, valor_unit: lerDinheiro(i.valor) })),
+          itens: f.itens.map((i) => ({
+            produto_id: i.produto_id, produto_nome: i.produto_nome, tamanho: i.tamanho, quantidade: i.quantidade,
+            valor_unit: i.brinde ? 0 : lerDinheiro(i.valor), brinde: !!i.brinde,
+          })),
           desconto,
           forma_pagamento: f.forma,
           parcelas: f.forma === 'Crédito parcelado' ? Number(f.parcelas) : null,
@@ -242,39 +278,66 @@ export function NovaVenda() {
 
       <Passo n={2} titulo="Peças" extra={pecas > 0 ? <Selo>{pecas} {pecas === 1 ? 'peça' : 'peças'}</Selo> : undefined}>
         <div className="itens">
-          {f.itens.map((i, n) => (
-            <div className="item" key={i.key}>
-              <div className="item-topo">
-                <span className="item-n">{n + 1}</span>
-                <strong className="item-nome">{i.produto_nome}</strong>
-                <button className="icone-btn" aria-label="Remover peça" onClick={() => up({ itens: f.itens.filter((x) => x.key !== i.key) })}>
-                  <Icone nome="lixo" tam={18} />
-                </button>
-              </div>
-              <div className="item-campos">
-                <Campo rotulo="Tamanho" opcional>
-                  <input list="tamanhos" value={i.tamanho} onChange={(e) => upItem(i.key, { tamanho: e.target.value.toUpperCase() })} maxLength={10} placeholder="M, 42…" />
-                </Campo>
-                <Campo rotulo="Qtd.">
-                  <div className="stepper">
-                    <button type="button" aria-label="Menos" onClick={() => upItem(i.key, { quantidade: Math.max(1, i.quantidade - 1) })}><Icone nome="menos" tam={16} /></button>
-                    <span>{i.quantidade}</span>
-                    <button type="button" aria-label="Mais" onClick={() => upItem(i.key, { quantidade: Math.min(99, i.quantidade + 1) })}><Icone nome="plus" tam={16} /></button>
+          {f.itens.map((i, n) => {
+            const v = lerDinheiro(i.valor)
+            const abaixo = !i.brinde && i.minimo != null && v !== null && v < i.minimo
+            const pi = i.produto_id && !i.brinde ? promos.find((p) => p.produto.id === i.produto_id) : undefined
+            const ultimoDoProduto = !!pi && f.itens.filter((x) => x.produto_id === i.produto_id && !x.brinde).slice(-1)[0]?.key === i.key
+            const prodGrade = gradeDoProduto(i.categoria, i.produto_nome)
+            return (
+              <div key={i.key} className="item-bloco">
+                <div className={cx('item', i.brinde && 'item-brinde')}>
+                  <div className="item-topo">
+                    <span className="item-n">{n + 1}</span>
+                    <strong className="item-nome">{i.produto_nome}</strong>
+                    {i.brinde && <Selo cor="ok">brinde</Selo>}
+                    <button className="icone-btn" aria-label="Remover peça" onClick={() => up({ itens: f.itens.filter((x) => x.key !== i.key) })}>
+                      <Icone nome="lixo" tam={18} />
+                    </button>
                   </div>
-                </Campo>
-                <Campo rotulo="Valor (un.)">
-                  <div className="input-prefixo">
-                    <span>R$</span>
-                    <input inputMode="decimal" value={i.valor} onChange={(e) => upItem(i.key, { valor: e.target.value.replace(/[^\d.,]/g, '') })} placeholder="0,00" />
+                  <Campo rotulo="Tamanho" opcional>
+                    <SeletorTamanho valor={i.tamanho} onChange={(t) => upItem(i.key, { tamanho: t })} grade={prodGrade} />
+                  </Campo>
+                  <div className="item-campos item-campos-2">
+                    <Campo rotulo="Qtd.">
+                      <div className="stepper">
+                        <button type="button" aria-label="Menos" onClick={() => upItem(i.key, { quantidade: Math.max(1, i.quantidade - 1) })}><Icone nome="menos" tam={16} /></button>
+                        <span>{i.quantidade}</span>
+                        <button type="button" aria-label="Mais" onClick={() => upItem(i.key, { quantidade: Math.min(99, i.quantidade + 1) })}><Icone nome="plus" tam={16} /></button>
+                      </div>
+                    </Campo>
+                    {i.brinde ? (
+                      <Campo rotulo="Valor (un.)">
+                        <span className="valor-gratis">Grátis</span>
+                      </Campo>
+                    ) : (
+                      <Campo rotulo="Valor (un.)">
+                        <div className="input-prefixo">
+                          <span>R$</span>
+                          <input inputMode="decimal" value={i.valor} onChange={(e) => upItem(i.key, { valor: e.target.value.replace(/[^\d.,]/g, '') })} placeholder="0,00" />
+                        </div>
+                      </Campo>
+                    )}
                   </div>
-                </Campo>
+                  {!i.brinde && (i.preco != null || i.minimo != null) && (
+                    <p className="muted mini preco-dica">
+                      {i.preco != null && <span>Tabela {dinheiro(i.preco)}{v !== null && i.preco > 0 && v < i.preco ? ` · ${Math.round((1 - v / i.preco) * 1000) / 10}% abaixo` : ''}</span>}
+                      {i.minimo != null && <span>· mínimo {dinheiro(i.minimo)}</span>}
+                      {v !== null && i.preco != null && v !== i.preco && (
+                        <button type="button" className="link mini" onClick={() => upItem(i.key, { valor: valorTexto(i.preco!) })}>usar preço de tabela</button>
+                      )}
+                    </p>
+                  )}
+                  {abaixo && <p className="erro-txt mini"><Icone nome="alerta" tam={13} /> Abaixo do preço mínimo ({dinheiro(i.minimo!)}). Confira antes de registrar.</p>}
+                  {i.brinde && <p className="muted mini">Promoção: sai como peça vendida (dá baixa), mas o cliente não paga.</p>}
+                  {i.quantidade > 1 && v !== null && !i.brinde && (
+                    <p className="muted mini item-sub">{i.quantidade} × {dinheiro(v)} = {dinheiro(v * i.quantidade)}</p>
+                  )}
+                </div>
+                {pi && ultimoDoProduto && <AvisoPromo pi={pi} addBrinde={() => addBrinde(pi)} />}
               </div>
-              {i.quantidade > 1 && lerDinheiro(i.valor) !== null && (
-                <p className="muted mini item-sub">{i.quantidade} × {dinheiro(lerDinheiro(i.valor))} = {dinheiro((lerDinheiro(i.valor) || 0) * i.quantidade)}</p>
-              )}
-            </div>
-          ))}
-          <datalist id="tamanhos">{TAMANHOS.map((t) => <option key={t} value={t} />)}</datalist>
+            )
+          })}
           <Botao bloco icone="plus" onClick={() => setEscolherProduto(true)} className="btn-tracejado">
             {f.itens.length ? 'Adicionar outra peça' : 'Adicionar peça'}
           </Botao>
@@ -333,7 +396,10 @@ export function NovaVenda() {
         </div>
         {cbUsado > 0 && <p className="muted mini"><Icone nome="presente" tam={13} /> Compra paga com cashback não gera cashback novo.</p>}
         {cbGanho > 0 && <p className="muted mini"><Icone nome="presente" tam={13} /> Com esta compra o cliente ganha <b>{dinheiro(cbGanho)}</b> de cashback ({config.cashback_pct}%).</p>}
-        {deltaElegivel && <p className="muted mini"><Icone nome="dinheiro" tam={13} /> Venda no {f.forma} sem desconto: conta para a guelta do vendedor ({config.delta_pct}%).</p>}
+        {deltaElegivel && <p className="muted mini"><Icone nome="dinheiro" tam={13} /> Venda no {f.forma} no preço de tabela: conta para a guelta do vendedor ({config.delta_pct}%).</p>}
+        {formaGuelta && total > 0 && !deltaElegivel && (abaixoTabela || desconto > 0) && (
+          <p className="aviso-suave mini"><Icone nome="dinheiro" tam={13} /> {abaixoTabela ? 'Peça abaixo do preço de tabela' : 'Venda com desconto'}: não conta para a guelta (guelta só no preço cheio, no {config.delta_formas.join(' / ')}).</p>
+        )}
       </Passo>
 
       <Passo n={5} titulo="Ajuste / alfaiataria">
@@ -389,7 +455,7 @@ export function NovaVenda() {
         </dl>
         <ul className="resumo-itens">
           {f.itens.map((i) => (
-            <li key={i.key}><span>{i.quantidade}× {i.produto_nome}{i.tamanho ? ` (${i.tamanho})` : ''}</span><span>{dinheiro((lerDinheiro(i.valor) || 0) * i.quantidade)}</span></li>
+            <li key={i.key}><span>{i.quantidade}× {i.produto_nome}{i.tamanho ? ` (${i.tamanho})` : ''}{i.brinde ? ' · brinde' : ''}</span><span>{i.brinde ? 'Grátis' : dinheiro((lerDinheiro(i.valor) || 0) * i.quantidade)}</span></li>
           ))}
           {desconto > 0 && <li><span>Desconto</span><span>− {dinheiro(desconto)}</span></li>}
           {cbUsado > 0 && <li><span>Cashback ({f.cupons.map((c) => c.codigo).join(', ')})</span><span>− {dinheiro(cbUsado)}</span></li>}
@@ -403,6 +469,10 @@ export function NovaVenda() {
         )}
         {cbSobra > 0 && <p className="aviso-suave mini"><Icone nome="cupom" tam={14} /> Sobram {dinheiro(cbSobra)} de cashback: o cliente recebe um cupom novo com esse valor.</p>}
         {cbUsado > 0 && <p className="muted mini">Os cupons usados serão cortados e não valem mais.</p>}
+        {f.itens.some((i) => !i.brinde && i.minimo != null && (lerDinheiro(i.valor) ?? 0) < i.minimo) && (
+          <p className="erro-txt mini"><Icone nome="alerta" tam={13} /> Há peça abaixo do preço mínimo.</p>
+        )}
+        {f.itens.some((i) => i.brinde) && <p className="muted mini"><Icone nome="presente" tam={13} /> Peças de brinde saem com valor zero e contam como peças vendidas.</p>}
         {total === 0 && <p className="erro-txt">Atenção: o total da venda está R$ 0,00.</p>}
       </Folha>
     </div>
@@ -471,7 +541,7 @@ export function FormAjuste({ a, up, hoje, definirDataCliente, edicao }: { a: Aju
   )
 }
 
-function EscolherProduto({ aberta, fechar, produtos, escolher }: { aberta: boolean; fechar: () => void; produtos: Produto[]; escolher: (p: Produto | null, nome?: string) => void }) {
+export function EscolherProduto({ aberta, fechar, produtos, escolher, titulo = 'Escolher peça' }: { aberta: boolean; fechar: () => void; produtos: Produto[]; escolher: (p: Produto | null, nome?: string) => void; titulo?: string }) {
   const [busca, setBusca] = useState('')
   useEffect(() => { if (aberta) setBusca('') }, [aberta])
   const ativos = produtos.filter((p) => p.ativo && p.nome.toLowerCase().includes(busca.toLowerCase().trim()))
@@ -481,7 +551,7 @@ function EscolherProduto({ aberta, fechar, produtos, escolher }: { aberta: boole
     return Object.entries(g)
   }, [ativos])
   return (
-    <Folha aberta={aberta} fechar={fechar} titulo="Escolher peça">
+    <Folha aberta={aberta} fechar={fechar} titulo={titulo}>
       <Busca valor={busca} onChange={setBusca} placeholder="Buscar produto…" />
       {grupos.map(([cat, lista]) => (
         <div key={cat} className="grupo-prod">
@@ -489,7 +559,9 @@ function EscolherProduto({ aberta, fechar, produtos, escolher }: { aberta: boole
           {lista.map((p) => (
             <button key={p.id} className="opcao" onClick={() => escolher(p)}>
               <span>{p.nome}</span>
+              {p.promo_leve && <Selo cor="ok">leve {p.promo_leve} pague {p.promo_pague}</Selo>}
               {p.ajustavel && <Selo cor="info">ajuste</Selo>}
+              {p.preco != null && <span className="opcao-preco">{dinheiro(p.preco)}</span>}
               <Icone nome="plus" tam={18} />
             </button>
           ))}
@@ -550,7 +622,7 @@ export function BuscaCliente({ selecionado, onSelect }: { selecionado: Cliente |
 
 function FormNovoCliente({ novo, up, usarExistente }: { novo: NovoCli; up: (p: Partial<NovoCli>) => void; usarExistente: (c: Cliente) => void }) {
   const [existente, setExistente] = useState<Cliente | null>(null)
-  const [maisCampos, setMaisCampos] = useState(!!(novo.tam_camisa || novo.tam_calca || novo.tam_paleto || novo.observacoes))
+  const [maisCampos, setMaisCampos] = useState(!!(novo.tam_camisa || novo.tam_calca || novo.tam_paleto || novo.tam_sapato || novo.observacoes))
   useEffect(() => {
     setExistente(null)
     if (!foneValido(novo.whatsapp)) return
@@ -587,11 +659,7 @@ function FormNovoCliente({ novo, up, usarExistente }: { novo: NovoCli; up: (p: P
         <button type="button" className="link" onClick={() => setMaisCampos(true)}>+ Tamanhos e observações (opcional)</button>
       ) : (
         <>
-          <div className="grade-3">
-            <Campo rotulo="Camisa"><input value={novo.tam_camisa} onChange={(e) => up({ tam_camisa: e.target.value.toUpperCase() })} maxLength={10} /></Campo>
-            <Campo rotulo="Calça"><input value={novo.tam_calca} onChange={(e) => up({ tam_calca: e.target.value.toUpperCase() })} maxLength={10} /></Campo>
-            <Campo rotulo="Paletó"><input value={novo.tam_paleto} onChange={(e) => up({ tam_paleto: e.target.value.toUpperCase() })} maxLength={10} /></Campo>
-          </div>
+          <CamposTamanho v={novo} up={up} />
           <Campo rotulo="Observações" opcional>
             <textarea value={novo.observacoes} onChange={(e) => up({ observacoes: e.target.value })} rows={2} maxLength={500} placeholder="Preferências, estilo, ocasião…" />
           </Campo>
@@ -790,7 +858,7 @@ function Sucesso({ r, novaVenda }: { r: Resultado; novaVenda: () => void }) {
         </div>
       )}
       {r.delta_elegivel && (
-        <p className="aviso-suave mini"><Icone nome="dinheiro" tam={14} /> Venda no {r.forma_pagamento} sem desconto: {r.vendedor_nome.split(' ')[0]} pode lançar na Guelta com a foto do comprovante e da boleta.</p>
+        <p className="aviso-suave mini"><Icone nome="dinheiro" tam={14} /> Venda no {r.forma_pagamento} no preço de tabela: {r.vendedor_nome.split(' ')[0]} pode lançar na Guelta com a foto do comprovante e da boleta.</p>
       )}
 
       <div className="sucesso-btns">
@@ -798,6 +866,66 @@ function Sucesso({ r, novaVenda }: { r: Resultado; novaVenda: () => void }) {
         <Botao variante="primario" tam="g" bloco icone="plus" onClick={novaVenda}>Nova venda</Botao>
         <Botao tam="g" bloco onClick={() => ir('inicio')}>Ir para o início</Botao>
       </div>
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------- Promoção leve X, pague Y
+function valorTexto(n: number) {
+  return n.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+}
+
+function calcularPromos(itens: ItemForm[], produtos: Produto[]): PromoInfo[] {
+  const r: PromoInfo[] = []
+  produtos.forEach((p) => {
+    if (!p.promo_leve || !p.promo_pague) return
+    const meus = itens.filter((i) => i.produto_id === p.id)
+    if (!meus.length) return
+    const pagas = meus.filter((i) => !i.brinde).reduce((t, i) => t + i.quantidade, 0)
+    const brindes = meus.filter((i) => i.brinde).reduce((t, i) => t + i.quantidade, 0)
+    const gratis = p.promo_leve - p.promo_pague
+    const permitido = Math.floor(pagas / p.promo_pague) * gratis
+    const faltam = p.promo_pague - (pagas % p.promo_pague)
+    r.push({ produto: p, pagas, brindes, permitido, faltam })
+  })
+  return r
+}
+
+function AvisoPromo({ pi, addBrinde }: { pi: PromoInfo; addBrinde: () => void }) {
+  const { promo_leve: leve, promo_pague: pague } = pi.produto
+  const pendente = pi.permitido - pi.brindes
+  if (pendente > 0) {
+    return (
+      <div className="promo-box">
+        <Icone nome="presente" tam={18} />
+        <span><b>Leve {leve}, pague {pague}!</b> Com {pi.pagas} {pi.pagas === 1 ? 'peça paga' : 'peças pagas'}, o cliente ganha {pendente === 1 ? 'mais 1 peça' : `mais ${pendente} peças`} de brinde.</span>
+        <Botao tam="p" variante="primario" icone="plus" onClick={addBrinde}>{pendente === 1 ? 'Adicionar brinde' : `Adicionar ${pendente} brindes`}</Botao>
+      </div>
+    )
+  }
+  if (pi.brindes === 0 || pi.faltam < pague!) {
+    return (
+      <p className="muted mini promo-dica"><Icone nome="presente" tam={13} /> Promoção leve {leve}, pague {pague}: {pi.faltam === 1 ? 'mais 1 peça' : `mais ${pi.faltam} peças`} e o cliente ganha {leve! - pague! === 1 ? '1 de brinde' : `${leve! - pague!} de brinde`}.</p>
+    )
+  }
+  return null
+}
+
+// ---------------------------------------------------------------- Tamanhos do cliente
+type TamCli = { tam_camisa: string; tam_calca: string; tam_paleto: string; tam_sapato: string }
+export function CamposTamanho<T extends TamCli>({ v, up }: { v: T; up: (p: Partial<TamCli>) => void }) {
+  const campo = (k: keyof TamCli, rot: string, lista: string[]) => (
+    <Campo rotulo={rot}>
+      <input list={`tam-${k}`} value={v[k]} onChange={(e) => up({ [k]: e.target.value.toUpperCase() } as Partial<TamCli>)} maxLength={10} />
+      <datalist id={`tam-${k}`}>{lista.map((t) => <option key={t} value={t} />)}</datalist>
+    </Campo>
+  )
+  return (
+    <div className="grade-4">
+      {campo('tam_camisa', 'Camisa', TAM_CAMISA)}
+      {campo('tam_calca', 'Calça', TAM_NUMERO)}
+      {campo('tam_paleto', 'Paletó', TAM_NUMERO)}
+      {campo('tam_sapato', 'Sapato', TAM_SAPATO)}
     </div>
   )
 }
