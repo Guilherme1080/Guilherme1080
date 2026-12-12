@@ -6,6 +6,7 @@ import { linkWhatsApp } from '../lib/whatsapp'
 import type { Venda } from '../lib/types'
 import { Botao, Busca, Cabecalho, Campo, Carregando, Chips, Erro, Folha, LinkWhats, Selo, Stat, Vazio, cx, useConfirmar } from '../components/ui'
 import { Icone } from '../components/Icone'
+import { MedidasCliente } from '../components/Medidas'
 
 type Periodo = 'hoje' | 'ontem' | 'semana' | 'mes' | 'mes-ant' | 'custom'
 
@@ -195,6 +196,7 @@ function DetalheVenda({ v, fechar, aoMudar }: { v: Venda; fechar: () => void; ao
         </dd></div>
         <div><dt>Pagamento</dt><dd>{v.forma_pagamento}{v.parcelas ? ` em ${v.parcelas}x` : ''}</dd></div>
       </dl>
+      {v.cliente_id && <MedidasCliente clienteId={v.cliente_id} />}
       <ul className="resumo-itens">
         {v.itens.map((i, k) => (
           <li key={k}><span>{i.quantidade}× {i.produto_nome}{i.tamanho ? ` (${i.tamanho})` : ''}{i.brinde && <> <Selo cor="ok">brinde</Selo></>}</span><span>{i.brinde ? 'Grátis' : dinheiro(i.valor_unit * i.quantidade)}</span></li>

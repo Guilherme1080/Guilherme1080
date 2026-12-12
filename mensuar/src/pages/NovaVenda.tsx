@@ -8,6 +8,7 @@ import { limiteCashback, msgCashbackLembrete, msgCupom } from '../lib/mensagens'
 import type { Cliente, Cupom, CupomConsulta, Produto } from '../lib/types'
 import { Alternar, Botao, Busca, Campo, Chips, Folha, LinkWhats, Passo, Segmentos, Selo, Vazio, cx } from '../components/ui'
 import { Icone } from '../components/Icone'
+import { MedidasCliente } from '../components/Medidas'
 import { CodigoCupom, EnviarMensagem } from '../components/Mensagem'
 import { SeletorTamanho } from '../components/Tamanho'
 
@@ -360,6 +361,7 @@ export function NovaVenda() {
               </Campo>
             )}
             {f.cliente?.nasc_dia && <p className="muted mini"><Icone nome="bolo" tam={13} /> Aniversário: {textoNascimento(f.cliente.nasc_dia, f.cliente.nasc_mes)}</p>}
+            {f.cliente && <MedidasCliente cliente={f.cliente} aoSalvar={(c) => up({ cliente: c })} />}
           </>
         )}
         {f.modoCli === 'novo' && <FormNovoCliente novo={f.novo} up={upNovo} usarExistente={(c) => up({ modoCli: 'existente', cliente: c })} />}

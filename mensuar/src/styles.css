@@ -765,3 +765,12 @@ input::placeholder, textarea::placeholder { color: #55555d; }
 .secao-tit.troca-saiu { color: var(--alerta); }
 .secao-cab { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: 18px; }
 .secao-cab .secao-tit { margin: 0; }
+
+/* v3.1: medidas do cliente na venda, ajuste e troca */
+.medidas { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 14px; background: var(--sup); border: 1px solid var(--borda); }
+.medidas-cab { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 0.85rem; color: var(--prata2); }
+.medidas-cab > span { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
+.medidas .tamanhos span { padding: 5px 12px; min-width: 58px; }
+.medidas-linha { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; color: var(--prata2); margin: 0; }
+.medidas-linha b { color: var(--texto, inherit); }
+.medidas-carregando { margin: 0; }

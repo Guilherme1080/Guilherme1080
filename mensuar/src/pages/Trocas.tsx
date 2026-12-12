@@ -7,6 +7,7 @@ import { linkWhatsApp } from '../lib/whatsapp'
 import type { Cliente, Produto, Troca, Venda } from '../lib/types'
 import { Botao, Busca, Cabecalho, Campo, Carregando, Chips, Erro, Folha, LinkWhats, NavMes, Passo, Segmentos, Selo, Stat, Vazio, cx } from '../components/ui'
 import { Icone } from '../components/Icone'
+import { MedidasCliente } from '../components/Medidas'
 import { SeletorTamanho } from '../components/Tamanho'
 import { BuscaCliente, EscolherProduto } from './NovaVenda'
 
@@ -157,6 +158,7 @@ function DetalheTroca({ t, aberta, fechar, aoMudar }: { t: Troca; aberta: boolea
         {t.venda_numero && <div><dt>Venda de origem</dt><dd>#{t.venda_numero}</dd></div>}
         {t.motivo && <div><dt>Motivo</dt><dd>{t.motivo}</dd></div>}
       </dl>
+      {t.cliente_id && <MedidasCliente clienteId={t.cliente_id} />}
       <h3 className="secao-tit troca-entrou">Entrou na loja (devolvido)</h3>
       <ul className="resumo-itens">
         {t.itens.filter((i) => i.tipo === 'entrou').map((i, k) => (
@@ -343,7 +345,10 @@ function FormTroca({ clienteId, reiniciar }: { clienteId?: string; reiniciar: ()
         <Segmentos<'existente' | 'sem'> opcoes={[{ v: 'existente', r: 'Cliente cadastrado' }, { v: 'sem', r: 'Sem cadastro' }]} valor={modoCli}
           onChange={(v) => { setModoCli(v); if (v === 'sem') setCliente(null) }} />
         {modoCli === 'existente' ? (
-          <BuscaCliente selecionado={cliente} onSelect={setCliente} />
+          <>
+            <BuscaCliente selecionado={cliente} onSelect={setCliente} />
+            {cliente && <MedidasCliente cliente={cliente} aoSalvar={setCliente} />}
+          </>
         ) : (
           <Campo rotulo="Nome do cliente" opcional><input value={nomeAvulso} onChange={(e) => setNomeAvulso(e.target.value)} maxLength={80} autoCapitalize="words" /></Campo>
         )}

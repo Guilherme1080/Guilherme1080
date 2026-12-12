@@ -7,6 +7,7 @@ import { linkWhatsApp, msgAjustePronto } from '../lib/whatsapp'
 import type { Ajuste, Cliente, StatusAjuste } from '../lib/types'
 import { Botao, Cabecalho, Card, Carregando, Erro, Folha, LinkWhats, Segmentos, Selo, Vazio, cx, useConfirmar } from '../components/ui'
 import { Icone } from '../components/Icone'
+import { MedidasCliente } from '../components/Medidas'
 import { BuscaCliente, FormAjuste } from './NovaVenda'
 
 type Filtro = 'abertos' | 'entregue' | 'cancelado'
@@ -112,6 +113,7 @@ export function CardAjuste({ a, onMudou, onEditar, compacto }: { a: Ajuste; onMu
       </header>
       <p className="aj-peca"><Icone nome="tesoura" tam={15} /> <b>{a.peca}</b>{a.servicos.length > 0 && ` — ${a.servicos.join(', ')}`}</p>
       {a.descricao && <p className="muted aj-desc">{a.descricao}</p>}
+      <MedidasCliente clienteId={a.cliente_id} compacto />
 
       {aberto ? (
         <div className="aj-datas">
@@ -204,7 +206,10 @@ function NovoAjuste({ aberta, fechar, aoSalvar }: { aberta: boolean; fechar: () 
   return (
     <Folha aberta={aberta} fechar={fechar} titulo="Novo ajuste" rodape={<Botao variante="primario" bloco tam="g" carregando={salvando} onClick={salvar}>Salvar ajuste</Botao>}>
       <p className="muted mini">Para ajuste sem venda nova (ex.: cliente trouxe a peça). Para venda com ajuste, use “Nova venda”.</p>
-      <Card titulo="Cliente"><BuscaCliente selecionado={cliente} onSelect={setCliente} /></Card>
+      <Card titulo="Cliente">
+        <BuscaCliente selecionado={cliente} onSelect={setCliente} />
+        {cliente && <MedidasCliente cliente={cliente} aoSalvar={setCliente} />}
+      </Card>
       <FormAjuste a={a} up={up} hoje={hoje} definirDataCliente={definirDataCliente} />
     </Folha>
   )

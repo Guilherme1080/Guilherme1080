@@ -7,6 +7,7 @@ import { linkWhatsApp, msgContato } from '../lib/whatsapp'
 import type { Ajuste, CashbackCliente, Cliente, Cupom, Troca, Venda } from '../lib/types'
 import { Botao, Busca, Cabecalho, Campo, Card, Carregando, Chips, Erro, Folha, LinkWhats, Selo, Stat, Vazio, useConfirmar } from '../components/ui'
 import { Icone } from '../components/Icone'
+import { atualizarClienteCache } from '../components/Medidas'
 import { CardAjuste } from './Ajustes'
 import { CardVenda } from './Vendas'
 import { CardCupom } from './Cashback'
@@ -230,6 +231,7 @@ export function FormCliente({ aberta, fechar, cliente, aoSalvar }: { aberta: boo
       const { nasc: _n, ...resto } = f
       const c = await rpc<Cliente>('salvar_cliente', { p_cliente: { ...resto, id: cliente?.id || null, nasc_dia: nasc?.nasc_dia ?? null, nasc_mes: nasc?.nasc_mes ?? null, nasc_ano: nasc?.nasc_ano ?? null } })
       toast(cliente ? 'Cliente atualizado' : 'Cliente cadastrado')
+      atualizarClienteCache(c)
       fechar()
       aoSalvar(c)
     } catch (e) {
