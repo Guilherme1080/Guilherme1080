@@ -35,8 +35,25 @@ Feito para celular primeiro (funciona também no computador e pode ser instalado
   como **brinde** (valor zero), então a baixa sai com as 4 peças. O sistema confere quantos brindes cabem.
 - **Trocas** (*Trocas* no menu): o que voltou, o que o cliente levou, a diferença e como foi paga ou devolvida
   (inclusive vale-troca). Fica no histórico do cliente e gera comprovante para WhatsApp. Só o administrador registra
-  e cancela. A diferença das trocas não entra no faturamento nem nas metas.
+  e cancela. A diferença paga pelo cliente vira venda do vendedor da troca (veja v4).
 - **Tamanhos**: camisas até G10, calçados de 37 a 43, calças e paletós por número. O cliente tem tamanho do sapato.
+
+## Organização do dia a dia (v4)
+
+- **Ajustes por etapa**: 1 · Enviar ao alfaiate → 2 · No alfaiate → 3 · **Avisar cliente** → 4 · Esperando retirar.
+  Cada etapa é um bloco com contador (toque para filtrar). Quando a peça volta do alfaiate, ela cai em
+  *Avisar cliente* com o botão do WhatsApp e o **Já avisei**; depois vai para *Esperando retirar* até o cliente
+  buscar. Cada card mostra a linha do tempo (Loja › Alfaiate › Pronto › Avisado › Entregue) e há quanto tempo
+  está parado. Atrasados e peças para buscar hoje no alfaiate aparecem em destaque no topo.
+- **Troca com diferença vira venda**: quando o cliente paga diferença, o sistema cria uma venda com o valor da
+  diferença para o vendedor da troca (conta nas metas e, no Pix, na guelta; não gera cashback). Cortesia e
+  devolução de dinheiro não geram venda. Cancelar a troca cancela essa venda junto.
+- **Prazo da guelta**: o vendedor tem 21 dias (ajustável em Configurações) desde o primeiro lançamento acumulado
+  para solicitar. O painel e o Início mostram "faltam X dias" e o menu Guelta acende quando faltam 5 dias ou
+  menos. Vendas no Pix ainda sem lançamento mostram quando saem da lista (60 dias), e as fotos mostram quando
+  serão apagadas.
+- **Cashback acumulado**: o cliente não precisa usar o cupom logo. A cada nova compra o cashback novo soma ao que
+  ele já tem e a validade de todo o saldo é renovada por mais 45 dias. As mensagens explicam isso ao cliente.
 
 ## Stack
 - Frontend: React + Vite + TypeScript (pasta `src/`), hospedado na Vercel.

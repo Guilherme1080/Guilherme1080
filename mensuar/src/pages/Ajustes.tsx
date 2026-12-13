@@ -11,11 +11,25 @@ import { MedidasCliente } from '../components/Medidas'
 import { BuscaCliente, FormAjuste } from './NovaVenda'
 
 type Filtro = 'abertos' | 'entregue' | 'cancelado'
+type Grupo = { k: string; titulo: string; curto: string; ic: string; cor: string; dica: string; itens: Ajuste[] }
+
+/** Linha do tempo do ajuste: loja → alfaiate → pronto → avisado → entregue. */
+function EtapasAjuste({ a }: { a: Ajuste }) {
+  const passos = ['Loja', 'Alfaiate', 'Pronto', 'Avisado', 'Entregue']
+  const atual = a.status === 'aguardando' ? 0 : a.status === 'alfaiate' ? 1 : a.status === 'pronto' ? (a.avisado_em ? 3 : 2) : a.status === 'entregue' ? 4 : -1
+  if (atual < 0) return null
+  return (
+    <ol className="aj-linha" aria-label="Etapa do ajuste">
+      {passos.map((p, n) => <li key={p} className={cx(n < atual && 'feito', n === atual && 'atual')}>{p}</li>)}
+    </ol>
+  )
+}
 
 export function Ajustes() {
   const { admin, hoje, recarregarAjustes } = useApp()
   const [filtro, setFiltro] = useState<Filtro>('abertos')
   const [novo, setNovo] = useState(false)
+  const [etapa, setEtapa] = useState<string | null>(null)
   const [editar, setEditar] = useState<Ajuste | null>(null)
   const { dados, erro, carregando, recarregar } = useDados(() => rpc<Ajuste[]>('listar_ajustes', { p_filtro: filtro }), [filtro], { intervalo: 90000 })
 
@@ -25,40 +39,73 @@ export function Ajustes() {
   }
 
   const lista = dados || []
-  const grupos: { titulo: string; dica?: string; cor: string; itens: Ajuste[] }[] =
-    filtro === 'abertos'
-      ? [
-          { titulo: 'Atrasados', dica: 'Passou do dia combinado com o cliente', cor: 'perigo', itens: lista.filter((a) => a.status !== 'pronto' && diffDias(a.data_cliente, hoje) < 0) },
-          { titulo: 'Pegar no alfaiate hoje', cor: 'alerta', itens: lista.filter((a) => a.status === 'alfaiate' && diffDias(a.data_alfaiate, hoje) <= 0 && diffDias(a.data_cliente, hoje) >= 0) },
-          { titulo: 'Prontos — avisar o cliente', cor: 'ok', itens: lista.filter((a) => a.status === 'pronto' && !a.avisado_em) },
-          { titulo: 'Prontos — aguardando o cliente retirar', cor: 'ok', itens: lista.filter((a) => a.status === 'pronto' && a.avisado_em) },
-          { titulo: 'Aguardando envio ao alfaiate', cor: 'neutro', itens: lista.filter((a) => a.status === 'aguardando' && diffDias(a.data_cliente, hoje) >= 0) },
-          { titulo: 'No alfaiate', cor: 'info', itens: lista.filter((a) => a.status === 'alfaiate' && diffDias(a.data_alfaiate, hoje) > 0 && diffDias(a.data_cliente, hoje) >= 0) },
-        ].map((g) => ({ ...g, itens: [...g.itens].sort((x, y) => x.data_cliente.localeCompare(y.data_cliente)) }))
-      : [{ titulo: '', cor: 'neutro', itens: lista }]
+  const atrasado = (a: Ajuste) => a.status !== 'pronto' && diffDias(a.data_cliente, hoje) < 0
+  const porData = (x: Ajuste, y: Ajuste) => x.data_cliente.localeCompare(y.data_cliente)
+  const porPronto = (x: Ajuste, y: Ajuste) => (x.pronto_em || '').localeCompare(y.pronto_em || '')
+  const etapas: Grupo[] = [
+    { k: 'avisar', titulo: 'Avisar o cliente', curto: 'Avisar cliente', ic: 'whatsapp', cor: 'ok',
+      dica: 'A peça já voltou do alfaiate. Toque em “Avisar cliente” para mandar a mensagem no WhatsApp. Avisou por ligação ou pessoalmente? Use “Já avisei”.',
+      itens: lista.filter((a) => a.status === 'pronto' && !a.avisado_em).sort(porPronto) },
+    { k: 'retirar', titulo: 'Esperando o cliente retirar', curto: 'Retirada', ic: 'check', cor: 'info',
+      dica: 'Cliente já foi avisado. Quando ele buscar, toque em “Cliente retirou”. Se faz mais de 3 dias, mande um lembrete.',
+      itens: lista.filter((a) => a.status === 'pronto' && !!a.avisado_em).sort((x, y) => (x.avisado_em || '').localeCompare(y.avisado_em || '')) },
+    { k: 'alfaiate', titulo: 'No alfaiate', curto: 'No alfaiate', ic: 'tesoura', cor: 'alerta',
+      dica: 'Com o alfaiate. No dia de buscar, pegue a peça e toque em “Peguei, está pronto”.',
+      itens: lista.filter((a) => a.status === 'alfaiate').sort((x, y) => x.data_alfaiate.localeCompare(y.data_alfaiate)) },
+    { k: 'enviar', titulo: 'Enviar ao alfaiate', curto: 'Enviar', ic: 'relogio', cor: 'neutro',
+      dica: 'Peças na loja esperando ir para o alfaiate. Quando levar, toque em “Enviei ao alfaiate”.',
+      itens: lista.filter((a) => a.status === 'aguardando').sort(porData) },
+  ]
+  const nAtrasados = lista.filter(atrasado).length
+  const nBuscarHoje = lista.filter((a) => a.status === 'alfaiate' && diffDias(a.data_alfaiate, hoje) <= 0).length
+  const visiveis = filtro === 'abertos' ? etapas.filter((g) => (!etapa || g.k === etapa) && g.itens.length) : []
 
   return (
     <div className="pagina">
-      <Cabecalho titulo="Ajustes" sub="Alfaiataria: prazos e avisos aos clientes"
+      <Cabecalho titulo="Ajustes" sub="Alfaiataria: do alfaiate até o cliente retirar"
         acao={admin && <Botao variante="primario" tam="p" icone="plus" onClick={() => setNovo(true)}>Novo</Botao>} />
-      <Segmentos opcoes={[{ v: 'abertos', r: 'Em aberto' }, { v: 'entregue', r: 'Entregues' }, { v: 'cancelado', r: 'Cancelados' }]} valor={filtro} onChange={setFiltro} />
+      <Segmentos opcoes={[{ v: 'abertos', r: 'Em aberto' }, { v: 'entregue', r: 'Entregues' }, { v: 'cancelado', r: 'Cancelados' }]} valor={filtro} onChange={(f) => { setFiltro(f); setEtapa(null) }} />
+
+      {filtro === 'abertos' && lista.length > 0 && (
+        <>
+          <div className="aj-fluxo" role="tablist" aria-label="Etapas do ajuste">
+            {(['enviar', 'alfaiate', 'avisar', 'retirar'] as const).map((k) => etapas.find((g) => g.k === k)!).map((g, n) => (
+              <button key={g.k} type="button" role="tab" aria-selected={etapa === g.k}
+                className={cx('aj-etapa', `aj-etapa-${g.cor}`, etapa === g.k && 'aj-etapa-on', !g.itens.length && 'aj-etapa-vazia')}
+                onClick={() => setEtapa(etapa === g.k ? null : g.k)}>
+                <span className="aj-etapa-n">{n + 1}</span>
+                <b>{g.itens.length}</b>
+                <small>{g.curto}</small>
+              </button>
+            ))}
+          </div>
+          {(nAtrasados > 0 || nBuscarHoje > 0) && (
+            <div className="aj-alertas">
+              {nAtrasados > 0 && <span className="alerta alerta-perigo"><Icone nome="alerta" tam={16} /> <b>{nAtrasados}</b> passou do dia combinado com o cliente</span>}
+              {nBuscarHoje > 0 && <button type="button" className="alerta alerta-alerta" onClick={() => setEtapa('alfaiate')}><Icone nome="tesoura" tam={16} /> <b>{nBuscarHoje}</b> para buscar no alfaiate hoje</button>}
+            </div>
+          )}
+        </>
+      )}
 
       {carregando && !dados ? <Carregando /> : erro && !dados ? <Erro msg={erro} tentar={() => recarregar()} /> : lista.length === 0 ? (
         <Vazio icone="tesoura" titulo={filtro === 'abertos' ? 'Nenhum ajuste em andamento' : 'Nada por aqui'}
           texto={filtro === 'abertos' ? 'Os ajustes são criados junto com a venda (passo 5) ou pelo botão “Novo”.' : undefined} />
+      ) : filtro !== 'abertos' ? (
+        <div className="lista-cards">
+          {lista.map((a) => <CardAjuste key={a.id} a={a} onMudou={atualizar} onEditar={() => setEditar(a)} />)}
+        </div>
+      ) : visiveis.length === 0 ? (
+        <Vazio icone="check" titulo="Nada nesta etapa" texto="Toque na etapa de novo para ver todos." />
       ) : (
-        grupos.filter((g) => g.itens.length).map((g) => (
-          <div key={g.titulo || 'lista'} className="grupo-aj">
-            {g.titulo && (
-              <h2 className={`grupo-tit grupo-${g.cor}`}>
-                {g.titulo} <span>{g.itens.length}</span>
-              </h2>
-            )}
-            {g.dica && <p className="muted mini">{g.dica}</p>}
+        visiveis.map((g) => (
+          <section key={g.k} className={cx('grupo-aj', g.k === 'avisar' && 'grupo-aj-destaque')}>
+            <h2 className={`grupo-tit grupo-${g.cor}`}><Icone nome={g.ic} tam={17} /> {g.titulo} <span>{g.itens.length}</span></h2>
+            <p className="muted mini grupo-dica">{g.dica}</p>
             <div className="lista-cards">
               {g.itens.map((a) => <CardAjuste key={a.id} a={a} onMudou={atualizar} onEditar={() => setEditar(a)} />)}
             </div>
-          </div>
+          </section>
         ))
       )}
 
@@ -97,6 +144,18 @@ export function CardAjuste({ a, onMudou, onEditar, compacto }: { a: Ajuste; onMu
       onMudou()
     } catch { /* o WhatsApp já abriu; não bloqueia */ }
   }
+  async function jaAvisei() {
+    setOcupado(true)
+    try {
+      await rpc('marcar_avisado', { p_id: a.id })
+      toast('Marcado como avisado')
+      onMudou()
+    } catch (e) {
+      toast((e as Error).message, 'erro')
+    } finally {
+      setOcupado(false)
+    }
+  }
   async function cancelar() {
     const ok = await confirmar({ titulo: 'Cancelar ajuste?', texto: `${a.peca} de ${a.cliente_nome}`, ok: 'Cancelar ajuste', perigo: true })
     if (ok) mudar('cancelado', 'Ajuste cancelado')
@@ -115,6 +174,7 @@ export function CardAjuste({ a, onMudou, onEditar, compacto }: { a: Ajuste; onMu
       {a.descricao && <p className="muted aj-desc">{a.descricao}</p>}
       <MedidasCliente clienteId={a.cliente_id} compacto />
 
+      {!compacto && <EtapasAjuste a={a} />}
       {aberto ? (
         <div className="aj-datas">
           {a.status !== 'pronto' && (
@@ -135,16 +195,30 @@ export function CardAjuste({ a, onMudou, onEditar, compacto }: { a: Ajuste; onMu
           {a.status === 'entregue' ? `Entregue em ${dataHoraBR(a.entregue_em)}` : `Combinado para ${dataBR(a.data_cliente)}`}
         </p>
       )}
-      {a.status === 'pronto' && a.avisado_em && <p className="muted mini"><Icone nome="check" tam={13} /> Cliente avisado em {dataHoraBR(a.avisado_em)}</p>}
+      {a.status === 'pronto' && (
+        <p className={cx('mini aj-situacao', !a.avisado_em ? 'aj-sit-avisar' : diasDesde(a.avisado_em, hoje) >= 3 ? 'aj-sit-lembrar' : 'muted')}>
+          <Icone nome={a.avisado_em ? 'check' : 'whatsapp'} tam={13} />{' '}
+          {!a.avisado_em
+            ? <>Pronto {quando(a.pronto_em, hoje)} — <b>falta avisar o cliente</b></>
+            : <>Cliente avisado {quando(a.avisado_em, hoje)} ({dataHoraBR(a.avisado_em)}){diasDesde(a.avisado_em, hoje) >= 3 ? ' — ainda não retirou' : ''}</>}
+        </p>
+      )}
 
       {!compacto && aberto && (
         <div className="aj-acoes">
           {admin && a.status === 'aguardando' && <Botao variante="primario" carregando={ocupado} icone="seta" onClick={() => mudar('alfaiate', 'Marcado como enviado ao alfaiate')}>Enviei ao alfaiate</Botao>}
           {admin && a.status === 'alfaiate' && <Botao variante="primario" carregando={ocupado} icone="check" onClick={() => mudar('pronto', 'Peça pronta! Agora avise o cliente.')}>Peguei, está pronto</Botao>}
-          {a.status === 'pronto' && wa && (
-            <LinkWhats href={wa} onClick={avisado}>{a.avisado_em ? 'Avisar de novo' : 'Avisar cliente'}</LinkWhats>
+          {a.status === 'pronto' && !a.avisado_em && (
+            <>
+              {wa && <LinkWhats href={wa} onClick={avisado}>Avisar cliente</LinkWhats>}
+              <Botao variante="fantasma" tam="p" icone="check" carregando={ocupado} onClick={jaAvisei}>Já avisei</Botao>
+            </>
           )}
-          {admin && a.status === 'pronto' && <Botao variante="primario" carregando={ocupado} icone="check" onClick={() => mudar('entregue', 'Ajuste entregue ao cliente')}>Cliente retirou</Botao>}
+          {admin && a.status === 'pronto' && a.avisado_em && <Botao variante="primario" carregando={ocupado} icone="check" onClick={() => mudar('entregue', 'Ajuste entregue ao cliente')}>Cliente retirou</Botao>}
+          {a.status === 'pronto' && a.avisado_em && wa && <LinkWhats href={wa} tam="p" onClick={avisado}>Lembrar de novo</LinkWhats>}
+          {admin && a.status === 'pronto' && !a.avisado_em && (
+            <button type="button" className="link mini" onClick={() => mudar('entregue', 'Ajuste entregue ao cliente')}>Cliente já retirou</button>
+          )}
           {!admin && a.status !== 'pronto' && wa && (
             <LinkWhats href={linkWhatsApp(a.cliente_whatsapp)} tam="p">Conversar</LinkWhats>
           )}
@@ -166,6 +240,19 @@ export function CardAjuste({ a, onMudou, onEditar, compacto }: { a: Ajuste; onMu
       {a.cliente_whatsapp && <p className="muted mini aj-fone">{foneBR(a.cliente_whatsapp)}</p>}
     </article>
   )
+}
+
+function diasDesde(ts: string | null, hoje: string) {
+  return ts ? -diffDias(dataSP(ts), hoje) : 0
+}
+function quando(ts: string | null, hoje: string) {
+  if (!ts) return ''
+  const d = diasDesde(ts, hoje)
+  return d <= 0 ? 'hoje' : d === 1 ? 'ontem' : `há ${d} dias`
+}
+/** Data (AAAA-MM-DD) de um timestamp no horário de São Paulo. */
+function dataSP(ts: string) {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date(ts))
 }
 
 function vazioAjuste() {

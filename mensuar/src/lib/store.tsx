@@ -66,7 +66,7 @@ export const CONFIG_PADRAO: Config = {
   aniversario_antecedencia: 7,
   mensagens: {},
 }
-const CONTADORES_ZERO: Contadores = { lembretes: 0, aniversarios: 0, delta_pedidos: 0, delta_saldo: 0 }
+const CONTADORES_ZERO: Contadores = { lembretes: 0, aniversarios: 0, delta_pedidos: 0, delta_saldo: 0, delta_prazo: null, delta_vencendo: 0 }
 
 interface AppCtx {
   usuario: Usuario | null

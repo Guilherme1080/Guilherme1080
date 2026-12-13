@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { rpc } from '../lib/api'
 import { useApp, useDados, useToast } from '../lib/store'
-import { dataBR, dataCurta, dataHoraBR, dinheiro, hojeSP, horaBR, lerDinheiro, primeiroNome, somarDias } from '../lib/format'
+import { dataBR, dataCurta, dataHoraBR, diffDias, dinheiro, hojeSP, horaBR, lerDinheiro, primeiroNome, somarDias } from '../lib/format'
 import { abrirBase64, prepararAnexo, type Anexo } from '../lib/imagem'
 import type { DeltaAdmin as TDeltaAdmin, DeltaLanc, DeltaPainel, DeltaSol } from '../lib/types'
 import { Botao, Cabecalho, Campo, Card, Carregando, Erro, Folha, Selo, Stat, Vazio, cx, useConfirmar } from '../components/ui'
@@ -64,6 +64,7 @@ function PainelVendedor({ vendedorId, voltar }: { vendedorId?: string; voltar?: 
   }
 
   const titulo = vendedorId && p ? `Guelta · ${p.vendedor.nome}` : 'Minha guelta'
+  const janela = p?.janela_dias || 60
   return (
     <div className="pagina">
       <Cabecalho titulo={titulo} voltar={voltar}
@@ -85,18 +86,25 @@ function PainelVendedor({ vendedorId, voltar }: { vendedorId?: string; voltar?: 
             {!vendedorId && p.pendente && <p className="muted mini">Você já tem uma solicitação aguardando. O que lançar agora entra na próxima.</p>}
           </Card>
 
+          {!p.pendente && p.prazo && <AvisoPrazo prazo={p.prazo} proprio={!vendedorId} solicitar={() => setSolicitar(true)} />}
+
           {p.elegiveis.length > 0 && (
             <div className="alerta alerta-info">
               <Icone nome="alerta" />
               <div>
                 <b>{p.elegiveis.length} {p.elegiveis.length === 1 ? 'venda' : 'vendas'} no {p.formas.join('/')} ainda sem lançamento</b>
+                <p className="mini">Lance em até {janela} dias depois da venda — depois disso ela sai desta lista.</p>
                 <div className="elegiveis">
-                  {p.elegiveis.slice(0, 6).map((v) => (
-                    <button key={v.id} type="button" className="eleg" onClick={() => setNovo(v.id)}>
-                      <span>#{v.numero} · {dataCurta(v.data)}{v.cliente_nome ? ` · ${primeiroNome(v.cliente_nome)}` : ''}</span>
-                      <b>{dinheiro(v.total)}</b>
-                    </button>
-                  ))}
+                  {[...p.elegiveis].sort((a, b) => a.data.localeCompare(b.data)).slice(0, 6).map((v) => {
+                    const resta = diffDias(somarDias(v.data, janela), hojeSP())
+                    return (
+                      <button key={v.id} type="button" className={cx('eleg', resta <= 7 && 'eleg-vence')} onClick={() => setNovo(v.id)}>
+                        <span>#{v.numero} · {dataCurta(v.data)}{v.cliente_nome ? ` · ${primeiroNome(v.cliente_nome)}` : ''}
+                          {resta <= 10 && <small className="eleg-prazo">{resta <= 0 ? 'último dia' : `sai em ${resta} ${resta === 1 ? 'dia' : 'dias'}`}</small>}</span>
+                        <b>{dinheiro(v.total)}</b>
+                      </button>
+                    )
+                  })}
                 </div>
                 {p.elegiveis.length > 6 && <button className="link mini" onClick={() => setNovo(null)}>Ver todas</button>}
               </div>
@@ -168,6 +176,39 @@ function LinhaSol({ s, onClick, comVendedor }: { s: DeltaSol; onClick: () => voi
   )
 }
 
+/** Aviso do prazo para pedir a guelta (conta do primeiro lançamento acumulado). */
+function AvisoPrazo({ prazo, proprio, solicitar }: { prazo: NonNullable<DeltaPainel['prazo']>; proprio: boolean; solicitar: () => void }) {
+  const d = prazo.dias
+  const cor = d <= 0 ? 'perigo' : d <= 5 ? 'alerta' : 'info'
+  const usado = Math.min(100, Math.max(0, Math.round(((prazo.prazo_dias - d) / prazo.prazo_dias) * 100)))
+  return (
+    <div className={`alerta alerta-${cor} prazo-guelta`}>
+      <Icone nome={d <= 5 ? 'alerta' : 'relogio'} />
+      <div>
+        <b>
+          {d < 0 ? `Prazo para solicitar venceu há ${-d} ${-d === 1 ? 'dia' : 'dias'}`
+            : d === 0 ? 'Hoje é o último dia para solicitar a guelta'
+              : `Faltam ${d} ${d === 1 ? 'dia' : 'dias'} para solicitar a guelta`}
+        </b>
+        <p className="mini">
+          {proprio ? 'Solicite' : 'O vendedor deve solicitar'} até <b>{dataBR(prazo.limite)}</b> ({prazo.prazo_dias} dias desde o primeiro lançamento, em {dataBR(prazo.desde)}).
+        </p>
+        <div className="prazo-barra"><span style={{ width: `${usado}%` }} /></div>
+        {proprio && d <= 5 && <Botao tam="p" variante="primario" icone="dinheiro" onClick={solicitar}>Solicitar agora</Botao>}
+      </div>
+    </div>
+  )
+}
+
+function FotosApagar({ data }: { data: string }) {
+  const d = diffDias(data, hojeSP())
+  return (
+    <span className={cx('mini', d <= 3 ? 'alerta-txt' : 'muted')}>
+      {d <= 0 ? 'Fotos serão apagadas hoje' : `Fotos apagadas em ${d} ${d === 1 ? 'dia' : 'dias'} (${dataCurta(data)})`}
+    </span>
+  )
+}
+
 function ListaLanc({ itens, onExcluir, recusar, setRecusar }: {
   itens: DeltaLanc[]
   onExcluir?: (l: DeltaLanc) => void
@@ -195,7 +236,10 @@ function ListaLanc({ itens, onExcluir, recusar, setRecusar }: {
             {l.status === 'recusado' && l.motivo_recusa && <p className="mini perigo-txt">Recusado: {l.motivo_recusa}</p>}
             <div className="lanc-acoes">
               {l.arquivos.length > 0 ? (
-                <Botao tam="p" variante="fantasma" icone="imagem" onClick={() => setFotos(l)}>Ver fotos ({l.arquivos.length})</Botao>
+                <>
+                  <Botao tam="p" variante="fantasma" icone="imagem" onClick={() => setFotos(l)}>Ver fotos ({l.arquivos.length})</Botao>
+                  {l.fotos_apagar_em && <FotosApagar data={l.fotos_apagar_em} />}
+                </>
               ) : (
                 <span className="muted mini">{l.fotos_apagadas_em ? `Fotos apagadas em ${dataBR(l.fotos_apagadas_em.slice(0, 10))} (limpeza automática)` : 'Sem fotos'}</span>
               )}

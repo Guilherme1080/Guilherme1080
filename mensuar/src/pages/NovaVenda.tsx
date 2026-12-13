@@ -56,6 +56,7 @@ interface Resultado {
   id: string; numero: number; total: number; subtotal: number; desconto: number; cashback_usado: number; data: string
   forma_pagamento: string; vendedor_nome: string; ajuste_numero: number | null; cliente: Cliente | null; dataEntrega?: string
   cupom: Cupom | null; cupom_saldo: Cupom | null; delta_elegivel: boolean
+  cashback_saldo?: { valor: number; qtd: number; codigos: string[]; expira_em: string | null } | null
 }
 
 export function NovaVenda() {
@@ -761,7 +762,7 @@ function CampoCupom({ f, up, base, cbMax, cbUsado, cbSobra }: {
         {saldoCli > 0 && (
           <div className="aviso-suave cb-aviso">
             <Icone nome="cupom" tam={16} />
-            <span><b>{cliSel?.nome.split(' ')[0]}</b> tem <b>{dinheiro(saldoCli)}</b> de cashback. Quer usar agora ou continuar juntando?</span>
+            <span><b>{cliSel?.nome.split(' ')[0]}</b> tem <b>{dinheiro(saldoCli)}</b> de cashback. Quer usar agora ou continuar acumulando? Se não usar, o cashback desta compra soma ao saldo e a validade de tudo é renovada.</span>
             <Botao tam="p" carregando={buscando} onClick={usarSaldoDoCliente}>Usar</Botao>
           </div>
         )}
@@ -838,9 +839,15 @@ function Sucesso({ r, novaVenda }: { r: Resultado; novaVenda: () => void }) {
             <CodigoCupom codigo={r.cupom.codigo} grande />
           </div>
           <p className="muted mini">{r.cupom.expira_em ? `Válido até ${dataBR(r.cupom.expira_em)}` : 'Não vence'} · paga até {limiteCashback(config)} da próxima compra</p>
+          {r.cashback_saldo && r.cashback_saldo.qtd > 1 && Number(r.cashback_saldo.valor) > Number(r.cupom.valor) && (
+            <p className="aviso-suave mini cb-acumulado">
+              <Icone nome="cupom" tam={14} /> Cashback acumulado: <b>{dinheiro(r.cashback_saldo.valor)}</b> em {r.cashback_saldo.qtd} cupons
+              {r.cashback_saldo.expira_em ? <> — validade de tudo renovada até <b>{dataBR(r.cashback_saldo.expira_em)}</b></> : null}.
+            </p>
+          )}
           {cli.whatsapp ? (
             <EnviarMensagem fone={cli.whatsapp} tam="g" bloco titulo="Mensagem do cupom"
-              texto={msgCupom(config, { cliente: cli.nome, vendedor: r.vendedor_nome, codigo: r.cupom.codigo, valor: r.cupom.valor, expira: r.cupom.expira_em })}
+              texto={msgCupom(config, { cliente: cli.nome, vendedor: r.vendedor_nome, codigo: r.cupom.codigo, valor: r.cupom.valor, expira: r.cupom.expira_em, saldo: r.cashback_saldo })}
               rotulo={enviados[r.cupom.id] ? 'Enviar de novo' : 'Enviar cupom no WhatsApp'} onEnviado={() => marcar(r.cupom!)} />
           ) : <p className="muted mini">Cliente sem WhatsApp: passe o código pessoalmente.</p>}
         </div>

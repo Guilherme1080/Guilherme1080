@@ -313,6 +313,9 @@ create table if not exists app.troca_itens (
 );
 create index if not exists troca_itens_troca_idx on app.troca_itens (troca_id);
 
+-- v4: a diferença paga pelo cliente numa troca vira uma venda do vendedor
+alter table app.trocas add column if not exists venda_diferenca_id uuid references app.vendas(id) on delete set null;
+
 -- Defesa extra: RLS ligado e sem políticas = nenhum acesso direto às tabelas.
 alter table app.trocas             enable row level security;
 alter table app.troca_itens        enable row level security;
@@ -428,6 +431,7 @@ language sql immutable as $$
     'delta_pct', 3,                     -- % do vendedor nas vendas elegíveis
     'delta_formas', jsonb_build_array('Pix'),
     'delta_fotos_dias', 20,             -- fotos de deltas pagos são apagadas depois de N dias
+    'delta_prazo_dias', 21,             -- prazo (aviso) para solicitar a guelta, contado do 1º lançamento acumulado
     'lembretes', jsonb_build_object(
       'agradecimento', jsonb_build_object('ativo', true, 'dias', 4),
       'oferta',        jsonb_build_object('ativo', true, 'dias', 15),
@@ -859,6 +863,12 @@ begin
       values (app.gerar_codigo_cupom(), v_cli.id, v_id, 'venda', v_pct, v_total, v_valor_cb,
               case when v_validade > 0 then v_data + v_validade end)
       returning * into v_novo;
+      -- Cashback acumulado: o saldo que o cliente já tinha ganha a mesma validade do cupom novo
+      if v_novo.expira_em is not null then
+        update app.cashbacks set expira_em = v_novo.expira_em
+         where cliente_id = v_cli.id and status = 'ativo' and id <> v_novo.id
+           and expira_em is not null and expira_em >= app.hoje() and expira_em < v_novo.expira_em;
+      end if;
     end if;
   end if;
 
@@ -878,6 +888,7 @@ begin
     'cliente', app.cliente_json(v_cli),
     'cupom', case when v_novo.id is null then null else app.cupom_json(v_novo) end,
     'cupom_saldo', case when v_saldo.id is null then null else app.cupom_json(v_saldo) end,
+    'cashback_saldo', case when v_cli.id is null then null else app.cashback_cliente(v_cli.id) end,
     'abaixo_tabela', app.venda_abaixo_tabela(v_id),
     'delta_elegivel', v_forma in (select jsonb_array_elements_text(cfg->'delta_formas')) and v_desc = 0 and v_cb = 0
                       and not app.venda_abaixo_tabela(v_id));
@@ -888,6 +899,11 @@ language plpgsql security definer set search_path = app, public, extensions, pg_
 declare u app.usuarios; v app.vendas; v_avisos text[] := '{}'; v_saldo_usado int; r record;
 begin
   u := app.exigir_admin(p_token);
+  if coalesce(current_setting('app.cancelando_troca', true), '') <> '1'
+     and exists (select 1 from app.trocas where venda_diferenca_id = p_id and not cancelada) then
+    raise exception 'Esta venda é a diferença da troca #%. Para desfazer, cancele a troca em Trocas.',
+      (select numero from app.trocas where venda_diferenca_id = p_id);
+  end if;
   update app.vendas set cancelada = true, cancelada_em = now(), motivo_cancelamento = nullif(trim(p_motivo), '')
    where id = p_id and not cancelada returning * into v;
   if not found then raise exception 'Venda não encontrada ou já cancelada'; end if;
@@ -966,6 +982,7 @@ begin
            (select coalesce(jsonb_agg(app.cupom_json(cb) order by cb.origem desc), '[]'::jsonb)
               from app.cashbacks cb where cb.venda_origem_id = v.id) as cupons_gerados,
            app.venda_abaixo_tabela(v.id) as abaixo_tabela,
+           (select t.numero from app.trocas t where t.venda_diferenca_id = v.id) as troca_numero,
            (v.forma_pagamento = any (v_formas) and v.desconto = 0 and v.cashback_usado = 0
             and not app.venda_abaixo_tabela(v.id)) as delta_elegivel
     from app.vendas v
@@ -1458,6 +1475,7 @@ begin
     'delta_pct', app.cfg_num(p_cfg, 'delta_pct', 0, 100, 'Percentual da guelta'),
     'delta_formas', v_formas,
     'delta_fotos_dias', app.cfg_num(p_cfg, 'delta_fotos_dias', 0, 3650, 'Prazo das fotos')::int,
+    'delta_prazo_dias', app.cfg_num(p_cfg, 'delta_prazo_dias', 1, 365, 'Prazo para solicitar a guelta')::int,
     'lembretes', l,
     'lembretes_atraso_max', app.cfg_num(p_cfg, 'lembretes_atraso_max', 1, 60, 'Prazo dos lembretes atrasados')::int,
     'aniversario_antecedencia', app.cfg_num(p_cfg, 'aniversario_antecedencia', 0, 60, 'Antecedência do aniversário')::int,
@@ -1720,7 +1738,20 @@ begin
     'lembretes', (select count(*) from app.lembretes_calc(v_admin, u.id, v_hoje - v_atraso, v_hoje) where feito is null),
     'aniversarios', case when v_admin then (select count(*) from app.aniversarios_calc(true, u.id, v_hoje - 3, v_hoje) where feito is null) else 0 end,
     'delta_pedidos', case when v_admin then (select count(*) from app.delta_solicitacoes where status = 'pendente') else 0 end,
-    'delta_saldo', (select coalesce(sum(valor_delta), 0) from app.delta_lancamentos where vendedor_id = u.id and status = 'acumulando'));
+    'delta_saldo', (select coalesce(sum(valor_delta), 0) from app.delta_lancamentos where vendedor_id = u.id and status = 'acumulando'),
+    -- dias que faltam para pedir a guelta (null = nada acumulado ou já pediu)
+    'delta_prazo', case when u.vende and not exists (select 1 from app.delta_solicitacoes where vendedor_id = u.id and status = 'pendente') then
+                     (select min((l.criado_em at time zone 'America/Sao_Paulo')::date) + coalesce((app.cfg()->>'delta_prazo_dias')::int, 21) - v_hoje
+                        from app.delta_lancamentos l where l.vendedor_id = u.id and l.status = 'acumulando') end,
+    -- vendas no Pix que podem entrar na guelta e saem da lista (60 dias) em até 7 dias
+    'delta_vencendo', case when u.vende then
+                     (select count(*) from app.vendas v
+                       where v.vendedor_id = u.id and not v.cancelada and v.total > 0 and v.desconto = 0 and v.cashback_usado = 0
+                         and v.forma_pagamento in (select jsonb_array_elements_text(app.cfg()->'delta_formas'))
+                         and v.data between v_hoje - 60 and v_hoje - 53
+                         and not app.venda_abaixo_tabela(v.id)
+                         and not exists (select 1 from app.delta_lancamentos l where l.venda_id = v.id and l.status <> 'recusado'))
+                     else 0 end);
 end $$;
 
 -- DELTA ---------------------------------------------------------------
@@ -1732,6 +1763,10 @@ language sql stable as $$
     'data_venda', l.data_venda, 'cliente_nome', l.cliente_nome, 'valor_venda', l.valor_venda, 'pct', l.pct,
     'valor_delta', l.valor_delta, 'obs', l.obs, 'status', l.status, 'solicitacao_id', l.solicitacao_id,
     'motivo_recusa', l.motivo_recusa, 'criado_em', l.criado_em, 'fotos_apagadas_em', l.fotos_apagadas_em,
+    -- dia em que as fotos serão apagadas (só depois de pago/recusado)
+    'fotos_apagar_em', case when l.status in ('pago','recusado') and l.fotos_apagadas_em is null
+                            then ((coalesce((select s.decidido_em from app.delta_solicitacoes s where s.id = l.solicitacao_id), l.criado_em)
+                                   at time zone 'America/Sao_Paulo')::date + coalesce((app.cfg()->>'delta_fotos_dias')::int, 20)) end,
     'arquivos', (select coalesce(jsonb_agg(jsonb_build_object('tipo', a.tipo, 'mime', a.mime, 'tamanho', a.tamanho) order by a.tipo), '[]'::jsonb)
                    from app.delta_arquivos a where a.lancamento_id = l.id))
   from (select 1) um left join app.vendas v on v.id = l.venda_id
@@ -1799,6 +1834,14 @@ begin
     'historico', (select coalesce(jsonb_agg(app.delta_sol_json(s, false) order by s.criado_em desc), '[]'::jsonb) from (
                     select * from app.delta_solicitacoes s where s.vendedor_id = vd.id and s.status <> 'pendente'
                      order by s.criado_em desc limit 24) s),
+    -- prazo para pedir a guelta: conta do primeiro lançamento acumulado
+    'prazo', (select jsonb_build_object('desde', d, 'limite', d + p, 'dias', d + p - v_hoje, 'prazo_dias', p)
+                from (select min((l.criado_em at time zone 'America/Sao_Paulo')::date) as d,
+                             coalesce((cfg->>'delta_prazo_dias')::int, 21) as p
+                        from app.delta_lancamentos l where l.vendedor_id = vd.id and l.status = 'acumulando') x
+               where d is not null),
+    'janela_dias', 60,
+    'fotos_dias', coalesce((cfg->>'delta_fotos_dias')::int, 20),
     'pago_ano', (select coalesce(sum(s.valor_pago), 0) from app.delta_solicitacoes s
                   where s.vendedor_id = vd.id and s.status = 'pago'
                     and extract(year from s.decidido_em at time zone 'America/Sao_Paulo') = extract(year from v_hoje)),
@@ -2036,6 +2079,8 @@ language sql stable as $$
     'cliente_nome', coalesce((select nome from app.clientes where id = t.cliente_id), t.cliente_nome),
     'cliente_whatsapp', (select whatsapp from app.clientes where id = t.cliente_id),
     'venda_id', t.venda_id, 'venda_numero', (select numero from app.vendas where id = t.venda_id),
+    'venda_diferenca_id', t.venda_diferenca_id,
+    'venda_diferenca_numero', (select numero from app.vendas where id = t.venda_diferenca_id),
     'motivo', t.motivo, 'valor_entrou', t.valor_entrou, 'valor_saiu', t.valor_saiu, 'diferenca', t.diferenca,
     'forma', t.forma, 'parcelas', t.parcelas, 'observacoes', t.observacoes,
     'cancelada', t.cancelada, 'motivo_cancelamento', t.motivo_cancelamento,
@@ -2043,6 +2088,28 @@ language sql stable as $$
                 'quantidade', i.quantidade, 'valor_unit', i.valor_unit) order by i.tipo, i.ordem), '[]'::jsonb)
                 from app.troca_itens i where i.troca_id = t.id))
 $$;
+
+-- A diferença que o cliente pagou na troca entra como venda do vendedor (conta na meta e no ranking).
+-- Cortesia (sem cobrança) e devolução para o cliente não geram venda.
+create or replace function app.venda_da_troca(p_troca uuid, p_criado_por uuid) returns uuid
+language plpgsql as $$
+declare t app.trocas; v_id uuid; v_num bigint;
+begin
+  select * into t from app.trocas where id = p_troca for update;
+  if not found or t.cancelada or t.venda_diferenca_id is not null or t.diferenca <= 0
+     or coalesce(t.forma, '') ilike 'sem cobran%' then
+    return t.venda_diferenca_id;
+  end if;
+  insert into app.vendas (data, vendedor_id, cliente_id, cliente_nome, subtotal, desconto, cashback_usado, total,
+                          forma_pagamento, parcelas, observacoes, criado_por)
+  values (t.data, t.vendedor_id, t.cliente_id, t.cliente_nome, t.diferenca, 0, 0, t.diferenca,
+          coalesce(t.forma, 'Outro'), t.parcelas, 'Diferença paga na troca #' || t.numero, p_criado_por)
+  returning id, numero into v_id, v_num;
+  insert into app.venda_itens (venda_id, produto_nome, quantidade, valor_unit, ordem)
+  values (v_id, 'Diferença da troca #' || t.numero, 1, t.diferenca, 1);
+  update app.trocas set venda_diferenca_id = v_id where id = t.id;
+  return v_id;
+end $$;
 
 create or replace function public.registrar_troca(p_token text, p_troca jsonb) returns jsonb
 language plpgsql security definer set search_path = app, public, extensions, pg_temp as $$
@@ -2126,6 +2193,8 @@ begin
     end if;
   end loop;
 
+  perform app.venda_da_troca(t.id, u.id);
+  select * into t from app.trocas where id = t.id;
   return app.troca_json(t);
 end $$;
 
@@ -2159,6 +2228,12 @@ begin
   update app.trocas set cancelada = true, cancelada_em = now(), motivo_cancelamento = nullif(trim(p_motivo), '')
    where id = p_id and not cancelada returning * into t;
   if not found then raise exception 'Troca não encontrada ou já cancelada'; end if;
+  -- a venda da diferença sai das metas junto com a troca
+  if t.venda_diferenca_id is not null and exists (select 1 from app.vendas where id = t.venda_diferenca_id and not cancelada) then
+    perform set_config('app.cancelando_troca', '1', true);
+    perform public.cancelar_venda(p_token, t.venda_diferenca_id, 'Troca #' || t.numero || ' cancelada');
+    perform set_config('app.cancelando_troca', '', true);
+  end if;
   return app.troca_json(t);
 end $$;
 

@@ -19,8 +19,9 @@ export const MENSAGENS_PADRAO: Record<TipoMensagem, string> = {
   cupom:
     '{saudacao}, {nome}! Aqui é {assinatura}.\n\n' +
     'Muito obrigado pela sua compra! Como cliente Mens Wear, você ganhou {valor} de cashback para usar na sua próxima compra aqui na loja. 🎁\n\n' +
-    'Código do cupom: *{cupom}*\n{validade}\n\n' +
-    'Como funciona: é só apresentar esse código no caixa. O cashback paga até {limite} do valor das peças e o restante você acerta normalmente. Se preferir, dá para ir juntando com os próximos cashbacks.\n\n' +
+    'Código do cupom: *{cupom}*\n{validade}\n{acumulado}\n\n' +
+    'Como funciona: é só apresentar o código no caixa. O cashback paga até {limite} do valor das peças e o restante você acerta normalmente.\n\n' +
+    'Não precisa usar agora: se preferir, vá acumulando. A cada nova compra o cashback novo soma com o que você já tem e a validade de todo o saldo é renovada por mais {dias} dias.\n\n' +
     'Qualquer dúvida, estou por aqui!',
   agradecimento:
     '{saudacao}, {nome}! Tudo bem? Aqui é {assinatura}.\n\n' +
@@ -39,7 +40,8 @@ export const MENSAGENS_PADRAO: Record<TipoMensagem, string> = {
     '{saudacao}, {nome}! Aqui é {assinatura}.\n\n' +
     'Passando para te lembrar que você tem {valor} de cashback esperando por você aqui na loja! 🎁\n\n' +
     'Código do cupom: *{cupom}*\n{validade}\n\n' +
-    'É só apresentar o código na próxima compra: o cashback paga até {limite} do valor das peças. Bora escolher alguma coisa nova?',
+    'É só apresentar o código na próxima compra: o cashback paga até {limite} do valor das peças. ' +
+    'E se preferir continuar acumulando, cada nova compra soma mais cashback ao seu saldo e renova a validade por mais {dias} dias. Bora escolher alguma coisa nova?',
   aniversario:
     '{saudacao}, {nome}! Aqui é {assinatura}. 🎉\n\n' +
     'Hoje é o seu dia e a gente não podia deixar passar: feliz aniversário! Que seja um ano incrível, com muita saúde, conquistas e estilo.\n\n' +
@@ -52,11 +54,11 @@ export const MENSAGENS_PADRAO: Record<TipoMensagem, string> = {
 
 /** Campos que cada mensagem pode usar (mostrados em Configurações). */
 export const CAMPOS_MSG: Record<TipoMensagem, string[]> = {
-  cupom: ['saudacao', 'nome', 'assinatura', 'valor', 'cupom', 'validade', 'limite', 'pct'],
+  cupom: ['saudacao', 'nome', 'assinatura', 'valor', 'cupom', 'validade', 'acumulado', 'limite', 'pct', 'dias'],
   agradecimento: ['saudacao', 'nome', 'assinatura', 'produtos'],
   oferta: ['saudacao', 'nome', 'assinatura', 'produtos'],
   chopp: ['saudacao', 'nome', 'assinatura', 'produtos'],
-  cashback: ['saudacao', 'nome', 'assinatura', 'valor', 'cupom', 'validade', 'limite'],
+  cashback: ['saudacao', 'nome', 'assinatura', 'valor', 'cupom', 'validade', 'limite', 'dias'],
   aniversario: ['saudacao', 'nome', 'assinatura', 'idade'],
   aniversario_atrasado: ['saudacao', 'nome', 'assinatura', 'idade'],
 }
@@ -71,6 +73,8 @@ export const DESCRICAO_CAMPO: Record<string, string> = {
   validade: 'Ex.: “Válido até 07/03/2027.” (vazio se não vence)',
   limite: 'Quanto da compra o cashback pode pagar (ex.: 37%)',
   pct: 'Percentual do cashback (ex.: 10%)',
+  acumulado: 'Saldo somado com o cashback que o cliente já tinha (vazio se for o primeiro)',
+  dias: 'Validade do cashback em dias (ex.: 45)',
   idade: 'Idade que o cliente faz (vazio se o ano não foi informado)',
 }
 
@@ -111,6 +115,7 @@ export function montarMensagem(cfg: Config, tipo: TipoMensagem, campos: Record<s
     saudacao: saudacao(),
     limite: limiteCashback(cfg),
     pct: `${Number(cfg.cashback_pct).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%`,
+    dias: String(Number(cfg.cashback_validade_dias) || 45),
   }
   Object.entries(campos).forEach(([k, v]) => (valores[k] = v === null || v === undefined ? '' : String(v)))
   return modelo
@@ -121,10 +126,21 @@ export function montarMensagem(cfg: Config, tipo: TipoMensagem, campos: Record<s
 }
 
 /** Atalhos com os campos já preenchidos. */
-export function msgCupom(cfg: Config, p: { cliente: string; vendedor: string | null; codigo: string; valor: number; expira: string | null }) {
+export function msgCupom(cfg: Config, p: {
+  cliente: string; vendedor: string | null; codigo: string; valor: number; expira: string | null
+  saldo?: { valor: number; codigos: string[]; expira_em: string | null } | null
+}) {
   return montarMensagem(cfg, 'cupom', {
     nome: primeiroNome(p.cliente), assinatura: assinatura(p.vendedor), valor: dinheiro(p.valor), cupom: p.codigo, validade: textoValidade(p.expira),
+    acumulado: textoAcumulado(p.valor, p.saldo),
   })
+}
+
+/** "Somando com o cashback que você já tinha, seu saldo agora é R$ 80,00 (cupons A e B), tudo válido até 27/01/2027." */
+export function textoAcumulado(valorNovo: number, saldo?: { valor: number; codigos: string[]; expira_em: string | null } | null) {
+  if (!saldo || saldo.codigos.length < 2 || Number(saldo.valor) <= Number(valorNovo) + 0.009) return ''
+  const cods = saldo.codigos.length === 2 ? saldo.codigos.join(' e ') : saldo.codigos.slice(0, -1).join(', ') + ' e ' + saldo.codigos[saldo.codigos.length - 1]
+  return `Somando com o cashback que você já tinha, seu saldo agora é de *${dinheiro(saldo.valor)}* (cupons ${cods})${saldo.expira_em ? `, tudo válido até ${dataBR(saldo.expira_em)}` : ''}. 🎉`
 }
 
 export function msgCashbackLembrete(cfg: Config, p: { cliente: string; vendedor: string | null; codigos: string[]; valor: number; expira: string | null }) {

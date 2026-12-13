@@ -88,6 +88,10 @@ export function Configuracoes() {
           Exemplo: compra de {dinheiro(ex.compra)} gera {dinheiro(gera)}. Na próxima compra de {dinheiro(ex.proxima)}, abate {dinheiro(usa)} e o cliente paga {dinheiro(ex.proxima - usa)}.
           {usa < gera && ` Sobram ${dinheiro(gera - usa)} num cupom novo.`} Use 0 em validade para o cupom nunca vencer.
         </p>
+        <p className="muted mini">
+          <b>Acúmulo:</b> se o cliente não quiser usar o cashback, ele continua acumulando. A cada compra nova, o cashback novo soma ao saldo
+          e a validade de todo o saldo é renovada{c.cashback_validade_dias ? ` por mais ${c.cashback_validade_dias} dias` : ''}.
+        </p>
       </Card>
 
       <Card titulo="Lembretes pós-venda">
@@ -117,6 +121,9 @@ export function Configuracoes() {
           </Campo>
           <Campo rotulo="Apagar fotos após" dica="Depois do pagamento (0 = na hora)">
             <Numero valor={c.delta_fotos_dias} onChange={(n) => up({ delta_fotos_dias: n })} sufixo="dias" max={3650} />
+          </Campo>
+          <Campo rotulo="Prazo para solicitar" dica="Conta do 1º lançamento acumulado; o vendedor é avisado">
+            <Numero valor={c.delta_prazo_dias ?? 21} onChange={(n) => up({ delta_prazo_dias: n })} sufixo="dias" max={365} />
           </Campo>
         </div>
         <Campo rotulo="Formas de pagamento que dão guelta" dica="Vendas com desconto ou cashback nunca entram">

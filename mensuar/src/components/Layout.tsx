@@ -22,6 +22,8 @@ export function Layout({ rota, children }: { rota: string; children: ReactNode }
   const urgentes = ajustesUrgentes(ajustesAbertos, hoje)
   const raiz = rota.split('/')[0]
   const lemb = contadores.lembretes + (admin ? contadores.aniversarios : 0)
+  // vendedor: guelta perto do prazo (≤ 5 dias) ou venda no Pix prestes a sair da lista
+  const guelta = admin ? 0 : (contadores.delta_prazo != null && contadores.delta_prazo <= 5 ? 1 : 0) + (contadores.delta_vencendo || 0)
 
   const itens: Item[] = admin
     ? [
@@ -35,7 +37,7 @@ export function Layout({ rota, children }: { rota: string; children: ReactNode }
         { rota: 'inicio', rotulo: 'Início', icone: 'inicio' },
         { rota: 'clientes', rotulo: 'Clientes', icone: 'clientes' },
         { rota: 'lembretes', rotulo: 'Lembretes', icone: 'sino', badge: lemb },
-        { rota: 'delta', rotulo: 'Guelta', icone: 'dinheiro' },
+        { rota: 'delta', rotulo: 'Guelta', icone: 'dinheiro', badge: guelta },
         { rota: 'mais', rotulo: 'Mais', icone: 'mais', badge: urgentes },
       ]
 
@@ -64,7 +66,7 @@ export function Layout({ rota, children }: { rota: string; children: ReactNode }
         { rota: 'vendas', rotulo: 'Minhas vendas', icone: 'recibo' },
         { rota: 'ajustes', rotulo: 'Ajustes', icone: 'tesoura', badge: urgentes },
         { rota: 'trocas', rotulo: 'Trocas', icone: 'atualizar' },
-        { rota: 'delta', rotulo: 'Guelta', icone: 'dinheiro' },
+        { rota: 'delta', rotulo: 'Guelta', icone: 'dinheiro', badge: guelta },
         { rota: 'conta', rotulo: 'Minha conta', icone: 'usuario' },
       ]
 

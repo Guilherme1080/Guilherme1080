@@ -398,7 +398,9 @@ function ParaHoje() {
     ...(admin ? [{ n: contadores.aniversarios, txt: contadores.aniversarios === 1 ? 'aniversariante para dar parabéns' : 'aniversariantes para dar parabéns', cor: 'info', ic: 'bolo', href: '#/aniversarios' }] : []),
     ...(admin ? [{ n: contadores.delta_pedidos, txt: contadores.delta_pedidos === 1 ? 'pedido de guelta para aprovar' : 'pedidos de guelta para aprovar', cor: 'ok', ic: 'dinheiro', href: '#/delta' }] : []),
   ].filter((i) => i.n > 0)
-  if (!itens.length && (admin || !contadores.delta_saldo)) return null
+  const prazo = !admin && contadores.delta_prazo != null ? contadores.delta_prazo : null
+  const vencendo = !admin ? contadores.delta_vencendo || 0 : 0
+  if (!itens.length && (admin || (!contadores.delta_saldo && !vencendo))) return null
   return (
     <Card titulo={<><Icone nome="sino" tam={18} /> Para hoje</>} className="card-alertas">
       <div className="alertas">
@@ -410,10 +412,22 @@ function ParaHoje() {
           </a>
         ))}
         {!admin && contadores.delta_saldo > 0 && (
-          <a href="#/delta" className="alerta alerta-neutro">
+          <a href="#/delta" className={`alerta alerta-${prazo != null && prazo <= 0 ? 'perigo' : prazo != null && prazo <= 5 ? 'alerta' : 'neutro'}`}>
             <Icone nome="dinheiro" tam={18} />
             <b>{dinheiro(contadores.delta_saldo)}</b>
-            <span>de guelta acumulada</span>
+            <span>
+              de guelta acumulada
+              {prazo != null && (prazo < 0 ? ` · prazo para solicitar venceu há ${-prazo} ${-prazo === 1 ? 'dia' : 'dias'}`
+                : prazo === 0 ? ' · hoje é o último dia para solicitar'
+                  : ` · faltam ${prazo} ${prazo === 1 ? 'dia' : 'dias'} para solicitar`)}
+            </span>
+          </a>
+        )}
+        {vencendo > 0 && (
+          <a href="#/delta" className="alerta alerta-alerta">
+            <Icone nome="alerta" tam={18} />
+            <b>{vencendo}</b>
+            <span>{vencendo === 1 ? 'venda no Pix sai da guelta em até 7 dias — lance já' : 'vendas no Pix saem da guelta em até 7 dias — lance já'}</span>
           </a>
         )}
       </div>

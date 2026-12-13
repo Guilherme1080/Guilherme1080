@@ -774,3 +774,42 @@ input::placeholder, textarea::placeholder { color: #55555d; }
 .medidas-linha { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; color: var(--prata2); margin: 0; }
 .medidas-linha b { color: var(--texto, inherit); }
 .medidas-carregando { margin: 0; }
+
+/* v4: prazos da guelta */
+.prazo-guelta p { margin: 2px 0 8px; }
+.prazo-guelta .btn { margin-top: 8px; }
+.prazo-barra { height: 6px; border-radius: 99px; background: rgba(255, 255, 255, 0.12); overflow: hidden; }
+.prazo-barra span { display: block; height: 100%; border-radius: inherit; background: currentColor; opacity: 0.8; }
+.eleg-prazo { display: block; font-size: 0.72rem; color: var(--alerta, #fbbf24); }
+.eleg-vence { border-color: rgba(251, 191, 36, 0.5) !important; }
+.cb-acumulado { margin-top: 6px; }
+
+/* v4: ajustes por etapa */
+.aj-fluxo { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.aj-etapa { position: relative; display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 10px 4px 8px; border-radius: 14px;
+  background: var(--sup); border: 1px solid var(--borda); color: var(--prata2); cursor: pointer; font: inherit; }
+.aj-etapa b { font-size: 1.35rem; color: var(--texto, #f3f4f6); font-variant-numeric: tabular-nums; line-height: 1.1; }
+.aj-etapa small { font-size: 0.72rem; text-align: center; line-height: 1.2; }
+.aj-etapa-n { position: absolute; top: 5px; left: 7px; font-size: 0.66rem; opacity: 0.6; }
+.aj-etapa:not(:last-child)::after { content: '›'; position: absolute; right: -6px; top: 50%; transform: translateY(-50%); color: var(--muted); font-size: 0.9rem; z-index: 1; }
+.aj-etapa-vazia { opacity: 0.55; }
+.aj-etapa-ok:not(.aj-etapa-vazia) { border-color: rgba(52, 211, 153, 0.55); background: rgba(52, 211, 153, 0.1); }
+.aj-etapa-ok:not(.aj-etapa-vazia) b, .aj-etapa-ok:not(.aj-etapa-vazia) small { color: var(--ok); }
+.aj-etapa-on { outline: 2px solid var(--prata2); outline-offset: 1px; }
+.aj-alertas { display: flex; flex-direction: column; gap: 6px; }
+.aj-alertas .alerta { font: inherit; font-size: 0.86rem; text-align: left; cursor: default; }
+.aj-alertas button.alerta { cursor: pointer; }
+.aj-alertas .alerta b { font-size: 1rem; }
+.grupo-aj .grupo-tit { gap: 6px; align-items: center; }
+.grupo-dica { margin: -2px 2px 2px; }
+.grupo-aj-destaque { padding: 12px; border-radius: 18px; background: rgba(52, 211, 153, 0.06); border: 1px solid rgba(52, 211, 153, 0.25); }
+.aj-linha { display: flex; list-style: none; margin: 0; padding: 0; gap: 4px; }
+.aj-linha li { flex: 1; text-align: center; font-size: 0.66rem; color: var(--muted); padding-top: 7px; position: relative; }
+.aj-linha li::before { content: ''; position: absolute; top: 0; left: 0; right: 0; height: 4px; border-radius: 99px; background: var(--sup3); }
+.aj-linha li.feito::before { background: rgba(52, 211, 153, 0.55); }
+.aj-linha li.atual { color: var(--texto, #f3f4f6); font-weight: 600; }
+.aj-linha li.atual::before { background: var(--ok); }
+.aj-situacao { margin: 0; line-height: 1.4; }
+.aj-situacao svg { vertical-align: -2px; }
+.aj-sit-avisar { color: var(--ok); }
+.aj-sit-lembrar { color: var(--alerta); }

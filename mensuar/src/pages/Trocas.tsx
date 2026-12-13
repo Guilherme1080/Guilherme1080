@@ -178,12 +178,15 @@ function DetalheTroca({ t, aberta, fechar, aoMudar }: { t: Troca; aberta: boolea
       <div className={cx('troca-dif', t.diferenca > 0 ? 'troca-dif-paga' : t.diferenca < 0 ? 'troca-dif-devolve' : 'troca-dif-zero')}>
         <span>{textoDiferenca(t)}</span>
       </div>
+      {t.venda_diferenca_numero && (
+        <p className="aviso-suave mini"><Icone nome="recibo" tam={14} /> A diferença entrou como <b>venda #{t.venda_diferenca_numero}</b> de {t.vendedor_nome} (conta na meta e no ranking){t.cancelada ? ' — cancelada junto com a troca' : ''}.</p>
+      )}
       {t.observacoes && <p className="obs">{t.observacoes}</p>}
       {t.cancelada && <p className="erro-txt mini">Troca cancelada{t.motivo_cancelamento ? `: ${t.motivo_cancelamento}` : ''}.</p>}
 
       <Folha aberta={cancelar} fechar={() => setCancelar(false)} titulo={`Cancelar troca #${t.numero}?`}
         rodape={<div className="linha-btns"><Botao onClick={() => setCancelar(false)}>Voltar</Botao><Botao variante="perigo" carregando={salvando} onClick={confirmarCancelamento}>Cancelar troca</Botao></div>}>
-        <p className="muted">A troca continua no histórico, marcada como cancelada.</p>
+        <p className="muted">A troca continua no histórico, marcada como cancelada.{t.venda_diferenca_numero ? ` A venda #${t.venda_diferenca_numero} (diferença) também é cancelada e sai da meta.` : ''}</p>
         <Campo rotulo="Motivo" opcional><input value={motivo} onChange={(e) => setMotivo(e.target.value)} maxLength={200} placeholder="Ex.: lançada em duplicidade" /></Campo>
       </Folha>
     </Folha>
@@ -326,6 +329,9 @@ function FormTroca({ clienteId, reiniciar }: { clienteId?: string; reiniciar: ()
           <h1>Troca registrada</h1>
           <p className="muted">#{feita.numero} · {dataBR(feita.data)} · {feita.vendedor_nome}</p>
           {feita.cliente_nome && <p>Cliente: <b>{feita.cliente_nome}</b></p>}
+          {feita.venda_diferenca_numero && (
+            <p className="aviso-suave mini"><Icone nome="recibo" tam={14} /> Diferença de <b>{dinheiro(feita.diferenca)}</b> lançada como venda #{feita.venda_diferenca_numero} de {feita.vendedor_nome}.</p>
+          )}
         </div>
         <CardTroca t={feita} aoMudar={() => {}} />
         <div className="sucesso-btns">
@@ -475,6 +481,9 @@ function FormTroca({ clienteId, reiniciar }: { clienteId?: string; reiniciar: ()
         <div className={cx('troca-dif', dif > 0 ? 'troca-dif-paga' : dif < 0 ? 'troca-dif-devolve' : 'troca-dif-zero')}>
           <span>{textoDiferenca({ diferenca: dif, forma, parcelas: forma === 'Crédito parcelado' ? Number(parcelas) : null })}</span>
         </div>
+        {dif > 0 && !semCobranca(forma) && (
+          <p className="aviso-suave mini"><Icone nome="recibo" tam={14} /> Os <b>{dinheiro(dif)}</b> da diferença entram como venda de <b>{vendedor?.nome || 'quem atendeu'}</b> ({forma || 'forma escolhida'}) e contam na meta.</p>
+        )}
       </Folha>
     </div>
   )

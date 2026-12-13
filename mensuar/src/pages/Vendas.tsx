@@ -148,6 +148,7 @@ export function CardVenda({ v, aoMudar }: { v: Venda; aoMudar: () => void }) {
         <div className="venda-rodape">
           <span className="muted mini">#{v.numero} · {horaBR(v.criado_em)} · {v.vendedor_nome} · {v.forma_pagamento}{v.parcelas ? ` ${v.parcelas}x` : ''} · {pecas} pç</span>
           <span className="venda-selos">
+            {v.troca_numero && <Selo cor="alerta">troca #{v.troca_numero}</Selo>}
             {v.ajustes > 0 && <Selo cor="info">ajuste</Selo>}
             {v.cashback_usado > 0 && <Selo cor="ok">cashback</Selo>}
             {v.cancelada && <Selo cor="perigo">cancelada</Selo>}
@@ -185,7 +186,7 @@ function DetalheVenda({ v, fechar, aoMudar }: { v: Venda; fechar: () => void; ao
   }
   return (
     <Folha aberta fechar={fechar} titulo={`Venda #${v.numero}`}
-      rodape={admin && !v.cancelada ? <Botao variante="fantasma" className="perigo-txt" icone="fechar" onClick={cancelar}>Cancelar venda</Botao> : undefined}>
+      rodape={admin && !v.cancelada && !v.troca_numero ? <Botao variante="fantasma" className="perigo-txt" icone="fechar" onClick={cancelar}>Cancelar venda</Botao> : undefined}>
       {v.cancelada && <div className="erro-box">Venda cancelada{v.motivo_cancelamento ? `: ${v.motivo_cancelamento}` : ''}</div>}
       <dl className="resumo">
         <div><dt>Data</dt><dd>{dataBR(v.data)} · lançada {dataHoraBR(v.criado_em)}</dd></div>
@@ -214,6 +215,7 @@ function DetalheVenda({ v, fechar, aoMudar }: { v: Venda; fechar: () => void; ao
       )}
       {!v.cancelada && v.delta_elegivel && <p className="muted mini"><Icone nome="dinheiro" tam={13} /> Conta para a guelta ({config.delta_pct}%): {v.forma_pagamento} sem desconto.</p>}
       {!v.cancelada && v.abaixo_tabela && <p className="muted mini"><Icone nome="dinheiro" tam={13} /> Vendida abaixo do preço de tabela: não entra na guelta.</p>}
+      {v.troca_numero && <p className="aviso-suave mini"><Icone nome="atualizar" tam={14} /> Diferença paga pelo cliente na <a className="link" href="#/trocas" onClick={fechar}>troca #{v.troca_numero}</a>. Para desfazer, cancele a troca.</p>}
       {v.observacoes && <p className="obs">{v.observacoes}</p>}
       {v.ajustes > 0 && <a className="link" href="#/ajustes" onClick={fechar}><Icone nome="tesoura" tam={14} /> Ver ajustes</a>}
       {v.cliente_whatsapp && <LinkWhats href={linkWhatsApp(v.cliente_whatsapp)} bloco>Conversar no WhatsApp</LinkWhats>}

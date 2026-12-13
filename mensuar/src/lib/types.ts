@@ -84,6 +84,7 @@ export interface Venda {
   cupons_gerados: Cupom[]
   delta_elegivel: boolean
   abaixo_tabela?: boolean
+  troca_numero?: number | null
 }
 
 export type StatusAjuste = 'aguardando' | 'alfaiate' | 'pronto' | 'entregue' | 'cancelado'
@@ -189,6 +190,7 @@ export interface Config {
   delta_pct: number
   delta_formas: string[]
   delta_fotos_dias: number
+  delta_prazo_dias?: number
   lembretes: Record<TipoLembrete, { ativo: boolean; dias: number }>
   lembretes_atraso_max: number
   aniversario_antecedencia: number
@@ -276,6 +278,8 @@ export interface Contadores {
   aniversarios: number
   delta_pedidos: number
   delta_saldo: number
+  delta_prazo?: number | null
+  delta_vencendo?: number
 }
 
 export interface DeltaLanc {
@@ -297,6 +301,7 @@ export interface DeltaLanc {
   motivo_recusa: string | null
   criado_em: string
   fotos_apagadas_em: string | null
+  fotos_apagar_em?: string | null
   arquivos: { tipo: 'comprovante' | 'boleta'; mime: string; tamanho: number }[]
 }
 
@@ -329,6 +334,9 @@ export interface DeltaPainel {
   pendente: DeltaSol | null
   historico: DeltaSol[]
   pago_ano: number
+  prazo?: { desde: string; limite: string; dias: number; prazo_dias: number } | null
+  janela_dias?: number
+  fotos_dias?: number
   elegiveis: { id: string; numero: number; data: string; criado_em: string; total: number; forma_pagamento: string; cliente_nome: string | null; resumo: string | null }[]
 }
 
@@ -360,6 +368,8 @@ export interface Troca {
   cliente_whatsapp: string | null
   venda_id: string | null
   venda_numero: number | null
+  venda_diferenca_id?: string | null
+  venda_diferenca_numero?: number | null
   motivo: string | null
   valor_entrou: number
   valor_saiu: number
